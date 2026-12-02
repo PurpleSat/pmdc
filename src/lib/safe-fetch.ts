@@ -83,7 +83,7 @@ export async function safeFetch(
         if (!location) return res;
 
         // 释放 3xx 响应体，避免 undici 连接池套接字泄漏
-        await res.body?.cancel().catch(() => undefined);
+        await res.body?.cancel?.().catch(() => undefined);
 
         let nextUrl: string;
         try {
@@ -121,7 +121,7 @@ export async function readTextLimited(
 ): Promise<string> {
   const declared = Number(res.headers.get('content-length') || '0');
   if (declared > maxBytes) {
-    await res.body?.cancel().catch(() => undefined);
+    await res.body?.cancel?.().catch(() => undefined);
     throw new Error('上游响应体过大');
   }
   if (!res.body) return await res.text();
