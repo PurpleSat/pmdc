@@ -1,6 +1,6 @@
-# PurpleMoon v2.8.13 Docker 生产部署指南（最终版）
+# PurpleMoon v2.8.13 Docker 生产部署指南
 
-本指南适用于在 Ubuntu 22.04/24.04 或 Debian 12 服务器上通过 **Docker Compose + Redis + Caddy（自动 HTTPS）** 安全部署 PurpleMoon `v2.8.13`，遵循最小权限、密钥隔离、双网隔离、防 XFF 绕过与防 DNS 重绑定原则。
+本指南适用于在 Ubuntu 22.04/24.04 或 Debian 12 服务器上通过 **Docker Compose + Redis + Caddy（自动 HTTPS）** 安全部署 PurpleMoon `pmdc-v7`，遵循最小权限、密钥隔离、双网隔离、防 XFF 绕过与防 DNS 重绑定原则。
 
 ---
 
