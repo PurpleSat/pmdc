@@ -15,7 +15,7 @@ import RandomPreview from '@/components/RandomPreview';
 import VideoCard from '@/components/VideoCard';
 
 // 网格分页：初始显示 24 条（6 列时为 4 行），每次翻页再多显示 12 条（6 列时为 2 行）
-const INITIAL_VISIBLE_COUNT = 24;
+const INITIAL_VISIBLE_COUNT = 12;
 const LOAD_MORE_STEP = 12;
 
 interface ContinueWatchingProps {
