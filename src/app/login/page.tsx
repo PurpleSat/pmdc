@@ -410,10 +410,10 @@ function LoginPageClient() {
                 <p className='text-gray-400 dark:text-gray-500 text-xs'>
                   Request an Invite Code:{' '}
                   <a
-                    href='mailto:admin@400821.xyz'
+                    href='mailto:admin@ieueer.com'
                     className='text-gray-700 dark:text-gray-300 hover:text-black dark:hover:text-white transition-colors underline underline-offset-2'
                   >
-                    admin@400821.xyz
+                    admin@ieueer.com
                   </a>
                 </p>
               </div>
