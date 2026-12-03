@@ -3037,8 +3037,25 @@ function PlayPageClient() {
         <div className='flex items-center justify-center min-h-screen bg-transparent'>
           <div className='w-full max-w-xs mx-auto px-6 flex flex-col items-center'>
             <div className='relative mb-9 w-28 h-28 flex items-center justify-center'>
-              {/* 旋转渐变光环 */}
-              <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin pointer-events-none'></div>
+              {/* 旋转的倒置 Logo（与中心 Logo 同尺寸、向下微移，叠成六角星） */}
+              <div
+                className='absolute inset-0 flex items-center justify-center translate-y-1.5 pointer-events-none'
+                aria-hidden='true'
+              >
+                <div
+                  style={{ transform: 'rotate(180deg)' }}
+                  className='flex items-center justify-center'
+                >
+                  <img
+                    src='/logo.png'
+                    alt=''
+                    className='w-24 h-24 object-contain animate-spin opacity-80 select-none'
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                </div>
+              </div>
               {/* Logo */}
               <div className='relative w-24 h-24 flex items-center justify-center'>
                 <img
@@ -3236,11 +3253,9 @@ function PlayPageClient() {
                   >
                     <div className='flex flex-col items-center'>
                       <div className='relative w-24 h-24 flex items-center justify-center'>
-                        {/* 旋转渐变光环 */}
-                        <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-25 animate-spin pointer-events-none'></div>
                         <svg
                           viewBox='0 0 96 96'
-                          className='relative w-full h-full -rotate-90 drop-shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                          className='w-full h-full -rotate-90 drop-shadow-[0_0_12px_rgba(16,185,129,0.35)]'
                           aria-hidden='true'
                         >
                           <defs>
