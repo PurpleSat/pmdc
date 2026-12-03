@@ -1547,8 +1547,8 @@ function PlayPageClient() {
       setLoadingStage(currentSource && currentId ? 'fetching' : 'searching');
       setLoadingMessage(
         currentSource && currentId
-          ? '📍 正在获取视频详情...'
-          : '🔍 正在搜索播放源...'
+          ? '🐹:正在获取视频详情...'
+          : '🐶:正在搜索播放源...'
       );
 
       let sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
@@ -1586,7 +1586,7 @@ function PlayPageClient() {
         optimizationEnabled
       ) {
         setLoadingStage('preferring');
-        setLoadingMessage('💯 正在优选最佳播放源...');
+        setLoadingMessage('🐼:正在优选最佳播放源...');
         detailData = await preferBestSource(sourcesInfo);
       }
 
@@ -1651,7 +1651,7 @@ function PlayPageClient() {
       window.history.replaceState({}, '', newUrl.toString());
 
       setLoadingStage('ready');
-      setLoadingMessage('🔅 准备就绪，即将开始播放...');
+      setLoadingMessage('🐷:准备就绪，即将开始播放...');
       setTimeout(() => setLoading(false), 300);
     };
 
@@ -3037,40 +3037,8 @@ function PlayPageClient() {
         <div className='flex items-center justify-center min-h-screen bg-transparent'>
           <div className='w-full max-w-xs mx-auto px-6 flex flex-col items-center'>
             <div className='relative mb-9 w-36 h-36 flex items-center justify-center'>
-              {/* 脉冲光晕 */}
-              <div className='absolute inset-2 rounded-full bg-emerald-400/20 dark:bg-emerald-400/15 blur-xl pm-halo-pulse pointer-events-none'></div>
-              {/* 动态旋转轨道光环 */}
-              <svg
-                viewBox='0 0 144 144'
-                className='absolute inset-0 w-full h-full pm-orbit-spin pointer-events-none'
-                aria-hidden='true'
-              >
-                <defs>
-                  <linearGradient
-                    id='pm-logo-orbit-grad'
-                    x1='0%'
-                    y1='0%'
-                    x2='100%'
-                    y2='100%'
-                  >
-                    <stop offset='0%' stopColor='#34d399' stopOpacity='0.95' />
-                    <stop offset='55%' stopColor='#10b981' stopOpacity='0.25' />
-                    <stop offset='100%' stopColor='#10b981' stopOpacity='0' />
-                  </linearGradient>
-                </defs>
-                <circle
-                  cx='72'
-                  cy='72'
-                  r='66'
-                  fill='none'
-                  stroke='url(#pm-logo-orbit-grad)'
-                  strokeWidth='2.5'
-                  strokeLinecap='round'
-                  strokeDasharray='140 275'
-                />
-              </svg>
-              {/* 悬浮呼吸 Logo */}
-              <div className='relative w-24 h-24 flex items-center justify-center pm-logo-float'>
+              {/* Logo */}
+              <div className='relative w-24 h-24 flex items-center justify-center'>
                 <img
                   src='/logo.png'
                   alt='Logo'
@@ -3082,7 +3050,7 @@ function PlayPageClient() {
               </div>
             </div>
 
-            {/* 纯进度条（去除文字提示，保留无障碍语义） */}
+            {/* 进度条（保留无障碍语义，下方附状态小字） */}
             <div
               role='progressbar'
               aria-label={loadingMessage}
@@ -3097,6 +3065,19 @@ function PlayPageClient() {
               >
                 <div className='absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent pm-progress-shimmer'></div>
               </div>
+            </div>
+
+            {/* 状态小字（内容与进度条 aria-label 一致，对辅助技术隐藏避免重复朗读） */}
+            <div className='mt-5 text-center space-y-1.5' aria-hidden='true'>
+              <p className='text-sm font-medium text-gray-600 dark:text-gray-300'>
+                {loadingMessage}
+              </p>
+              {loadingStage === 'preferring' && speedTestProgress.total > 0 && (
+                <p className='text-xs text-gray-400 dark:text-gray-500'>
+                  已完成 {speedTestProgress.completed} /{' '}
+                  {speedTestProgress.total} 个播放源测速
+                </p>
+              )}
             </div>
           </div>
         </div>
