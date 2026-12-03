@@ -1278,7 +1278,7 @@ function SearchPageClient() {
                         {resultCountMeta.unit}
                         {resultCountMeta.isFiltered && (
                           <span className='ml-1 text-gray-400 dark:text-gray-500'>
-                            / 筛选前{' '}
+                            / 已全选{' '}
                             {resultCountMeta.totalCount.toLocaleString()}{' '}
                             {resultCountMeta.unit}
                           </span>

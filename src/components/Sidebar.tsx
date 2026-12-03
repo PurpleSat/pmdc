@@ -173,12 +173,12 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     },
     {
       icon: Radio,
-      label: '紫月解析',
+      label: '解析',
       href: '/parser',
     },
     {
       icon: Film,
-      label: '最近上映',
+      label: 'TMDB',
       href: '/release-calendar',
     },
   ];
