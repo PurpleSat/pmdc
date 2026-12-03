@@ -25,7 +25,7 @@
 ## 目录
 
 - [🔍技术栈](#技术栈)
-- [🚀部署](#部署)
+- [🚀部署&环境变量](#部署&环境变量)
   - [🌐Docker 与 Docker Compose](#docker-部署)
 - [👿配置说明](#配置说明)
 - [🔒管理员配置](#管理员配置)
@@ -48,9 +48,62 @@
 | 代码质量  | ESLint · Prettier · Jest                                                                              |
 | 部署      | Docker（唯一支持的部署方式）                                                                          |
 
-## 部署
+## 部署&环境变量
 
-本项目**仅支持 Docker 部署**（已移除 Vercel / Cloudflare Pages / Cloudflare D1 / Upstash 的支持与依赖）。
+本项目**仅支持 Docker 部署**
+
+
+### 必填环境变量
+
+| 变量 | 说明 | 可选值 | 默认值 |
+| ---- | ---- | ------ | ------ |
+| `AUTH_SECRET` | **必填**。用于签名登录 Cookie；缺失或少于 16 字符时，生产环境服务拒绝启动。轮换它会让所有已登录会话失效 | 建议 32 位以上随机字符串（`openssl rand -hex 32`） | 空 |
+| `PASSWORD` | 默认部署时为唯一访问密码，数据库模式时为站长密码。**不设置则整站免登录** | 任意字符串 | 空 |
+| `USERNAME` | 数据库模式（redis / d1 / upstash）下的站长账号 | 任意字符串 | 空 |
+| `CRON_SECRET` | `/api/cron` 的 Bearer 密钥。**未设置时 cron 接口一律返回 401**（不会刷新收藏/播放记录的集数）。Docker 内置定时器和 Vercel Cron 都会自动带上它 | 任意 32 位以上字符串 | 空 |
+
+### 存储
+
+| 变量 | 说明 | 可选值 | 默认值 |
+| ---- | ---- | ------ | ------ |
+| `NEXT_PUBLIC_STORAGE_TYPE` | 播放记录/收藏的存储方式 | localstorage、redis、d1、upstash | localstorage |
+| `REDIS_URL` | redis 连接 url，`NEXT_PUBLIC_STORAGE_TYPE` 为 redis 时必填 | 连接 url | 空 |
+| `UPSTASH_URL` | upstash redis 连接 url | 连接 url | 空 |
+| `UPSTASH_TOKEN` | upstash redis 连接 token | 连接 token | 空 |
+
+### 注册与邀请
+
+| 变量 | 说明 | 可选值 | 默认值 |
+| ---- | ---- | ------ | ------ |
+| `NEXT_PUBLIC_ENABLE_REGISTER` | 是否开放注册，仅在非 localstorage 部署时生效 | true / false | false |
+| `TURNSTILE_DISABLED` | Cloudflare Turnstile 应急开关。后台把 Secret Key 填错会让包括站长在内的所有人无法登录，此时设为 true 并重启即可强制关闭人机验证（优先级高于后台设置），修正密钥后再去掉该变量 | true / false | 空 |
+
+> 邀请码及其开关完全由**管理后台**管理（后台 → 邀请码），不再读取 `VALID_INVITE_CODE` / `REQUIRE_INVITE_CODE` 环境变量。后台尚未保存过邀请码设置时，开放注册默认强制邀请码；此时若后台没有任何邀请码，注册会提示联系站长。
+
+### 站点与功能
+
+| 变量 | 说明 | 可选值 | 默认值 |
+| ---- | ---- | ------ | ------ |
+| `SITE_NAME` | 站点名称 | 任意字符串 | purplemoon |
+| `ANNOUNCEMENT` | 站点公告 | 任意字符串 | 本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。 |
+| `NEXT_PUBLIC_SEARCH_MAX_PAGE` | 搜索接口可拉取的最大页数 | 1-50 | 5 |
+| `NEXT_PUBLIC_IMAGE_PROXY` | 默认的浏览器端图片代理 | `https://timis.dpdns.org/?url=` | 空 |
+| `NEXT_PUBLIC_AD_FINGERPRINTS` | 额外的广告“分片时长指纹”（构建时注入；也可在播放页控制台用 `__adLearn(开始秒, 结束秒)` 自助记录） | 多支用 `;` 分隔，同一支的分片时长（秒）用逗号分隔，如 `5.567,2.933,5.7,3.333,1.533` | 空 |
+| `TMDB_API_TOKEN` | 上映日程 TMDB 令牌 | API 读访问令牌 | 空 |
+| `TMDB_API_KEY` | TMDB v3 API Key（与 `TMDB_API_TOKEN` 二选一，用于“最近上映”） | API Key | 空 |
+| `TMDB_BASE_URL` | TMDB API 地址（自建反代时修改） | URL | https://api.themoviedb.org/3 |
+
+### 安全与客户端 IP
+
+这几项的原理、取舍和示例见「[部署与 IP 识别](#部署与-ip-识别)」。
+
+| 变量 | 说明 | 可选值 | 默认值 |
+| ---- | ---- | ------ | ------ |
+| `TRUST_CF_CONNECTING_IP` | 设为 true 才会信任 `CF-Connecting-IP` 头。仅当站点部署在 Cloudflare 且源站只接受 Cloudflare 回源时开启 | true | 空 |
+| `TRUST_X_REAL_IP` | 设为 true 才会信任 `X-Real-IP` 头。仅当前置反向代理会用真实连接地址覆盖该头时开启 | true | 空 |
+| `TRUST_X_FORWARDED_FOR` | 设为 true 才会信任 `X-Forwarded-For` 头，并取**倒数第 N 个**地址（N 见 `TRUSTED_PROXY_HOPS`）。仅当前置代理会追加真实来源地址时开启 | true | 空 |
+| `TRUSTED_PROXY_HOPS` | `X-Forwarded-For` 链上你自己控制的代理层数，取倒数第 N 个 | 1-5 | 1 |
+| `COOKIE_SECURE` | 显式控制登录 Cookie 是否带 `Secure`。默认：生产环境下仅当请求实际经由 HTTPS（`X-Forwarded-Proto: https`）时才加。通过 `http://IP:3000` 直连时请保持默认或设为 false，否则浏览器会丢弃 Cookie 导致“登录后立即回到登录页” | true / false | 空（自动） |
 
 ### 存储方式
 
@@ -63,6 +116,8 @@
 
 > 🔒 **部署文档 [pmdc-deploy.md](pmdc-deploy.md)**
 
+
+
 ## 配置说明
 
 所有可自定义项集中在根目录的 `config.json` 中：
@@ -72,9 +127,9 @@
   "cache_time": 7200,
   "api_site": {
     "dyttzy": {
-      "api": "http://caiji.dyttzyapi.com/api.php/provide/vod",
-      "name": "电影天堂资源",
-      "detail": "http://caiji.dyttzyapi.com"
+      "api": "http://api.domain.com/api.php/provide/vod",
+      "name": "接口名称",
+      "detail": "http://api.domain.com"
     }
     // ...更多站点
   }
@@ -111,25 +166,6 @@ PurpleMoon 支持标准的苹果 CMS V10 API 格式。
 ## 更新记录
 
 - 更新说明见PM更新日志
-- 移除 Vercel、Cloudflare Pages、Cloudflare D1、Upstash 的支持与依赖，仅保留 Docker 部署（存储仅 localstorage 与原生 Redis）
-- **v2.8.13 原子条件 SREM 防隐身与搜索去放大治理**：
-  - **消除索引清理 ABA 永久隐身竞态（`redis.db.ts`）**：新增 `SREM_IF_VALUE_MISSING_LUA` 原子 Lua 脚本，在清空记录与自愈清理时仅当对应值键 `EXISTS == 0` 才从索引 Set 移除成员，避免并发重写同一条记录时索引被误删。
-  - **搜索放大与并发击穿治理（`search-engine.ts`、`config.ts`）**：默认 `SearchDownstreamMaxPage` 从 `5` 下调为 `1`（单次冷搜索最坏下游请求数由 93 降至 31，后台仍可按需调整）；新增同词同源 Single-Flight 并发去重（保持不同角色/分组站名脱敏隔离）与进程级全局并发上限（`GLOBAL_SEARCH_CONCURRENCY = 24`）。
-  - **单元测试**：补充清库同键并发重写 ABA 单测与并发冷搜 Single-Flight 脱敏隔离单测。
-- **v2.8.12 XFF 直连绕过封堵、TypeCheck 与单测全绿修复**：
-  - **封堵 XFF 直连限流绕过（`client-ip.ts`）**：移除生产环境未声明 `TRUST_*` 时的 `X-Forwarded-For` 兜底读取，直连部署下伪造 XFF 头一律返回 `unknown_ip` 不再绕过限流；反向代理部署请按需显式配置 `TRUST_X_REAL_IP=true` / `TRUST_X_FORWARDED_FOR=true` / `TRUST_CF_CONNECTING_IP=true`。
-  - **修复 TypeScript 与单测问题**：补齐 `audit-2811-fixes.test.ts` 中 `PlayRecord` 的必填字段 `year`/`search_title`（修复 `pnpm typecheck`）；为 `admin-user-selfpw.test.ts` 补齐 `commitConfigCache` Mock；为 `redis-reliability.test.ts` 的 10 并发 600k PBKDF2 注册测试放宽超时至 30s；同步更新 `security-fixes.test.ts` 的 XFF 断言。
-  - **客户端缓存清理竞态修复（`db.client.ts`）**：`clearUserCache` / `clearAllCache` / `clearExpiredCaches` 同步取消未落盘的防抖定时器，防止清缓存或登出后旧数据回写 `localStorage`。
-- **v2.8.11 播放器与切源性能优化、Redis 索引与详情回退加固**：
-  - **Redis 每用户索引完善（`redis.db.ts`）**：将跳过片头片尾配置（`u:<user>:skipidx`）与播放记录（`u:<user>:pridx`）、收藏（`u:<user>:favidx`）统一纳入每用户 Set 索引；修复 `ensureUserIndex` 回填 `SADD` 失败仍置位 `initKey=1` 的数据隐身风险；`deleteAllPlayRecords` / `deleteAllFavorites` 改为按快照成员分批 `SREM` 消除并发清库孤儿键竞态；所有 `SADD` / `SREM` / `DEL` 统一按 200 条分片。
-  - **特殊源详情回退加固（`downstream.ts`）**：仅当特殊源站抓到有效剧集（`episodes.length > 0`）时才直接返回，防止 404/改版页含 `<h1>` 时以 0 集数跳过标准 JSON API 回退；收紧抓页（5s）与回退总超时预算至 ≤12s。
-  - **浏览器端播放与切源 4 项性能优化**：移除切源重复 `updateVideoUrl` 调用并为无离线缓存场景增加 0ms IndexedDB 快路径跳过（`play/page.tsx`、`indexeddb-video-cache.ts`）；客户端缓存改为立即更新内存 + 800ms 防抖落盘（含 `pagehide`/`beforeunload` 刷盘）与浅层字段比对（`db.client.ts`）；切源时通过 `AbortController` 立即中止在途测速 `fetch`（`EpisodeSelector.tsx`、`utils.ts`）；Service Worker 为 `.m3u8/.ts/.m4s/.mp4/.mkv/.flv/.webm/.key` 前置 `NetworkOnly` 放行跨域流媒体（`next.config.js`）。
-  - **仓库清理与测试**：清理 `.orig` 与 `.swc` 残留并在 `.dockerignore`/`.gitignore` 中屏蔽，新增 `audit-2811-fixes.test.ts` 单元测试覆盖。
-- **v2.8.10 安全、并发与性能全面加固**：
-  - **安全加固**：新增 Node.js DNS 解析层 SSRF 二次校验；`getVerifiedAuthUser` 存储异常全路由统一 Fail-Closed；修复本地限流超容 Fail-Open 与跨端点桶串扰；`/api/release-calendar` 与 `/api/image-proxy` 补齐会话吊销校验、超时与体积上限；收紧 CSP `frame-src` 白名单并新增 `HSTS_PRELOAD` / `EXTRA_FRAME_SRC` 开关；新密码升级为 600,000 次 PBKDF2-SHA256 并支持历史密码登录时透明升级
-  - **并发与逻辑修复**：Redis `setAdminConfig` 由单例 `WATCH/MULTI` 改为单条原子 Lua CAS 脚本；`getConfig()` 返回深拷贝隔离内存缓存；调整改密/删用户落盘顺序；登录签发前强刷封禁态；Cron 定时刷新新增 Redis 轮转游标防尾部用户饥饿
-  - **性能优化**：Redis 列表查询由 N+1 串行 `GET` 改为分批 `mGet` 并新增仅计数配额检查与批量清空；引入 `sys:users` Set 索引替代每 5 秒全库 `SCAN u:*:pwd`
-  - **彻底清理旧平台残留**：移除 `scripts/convert-config.js`、`eval('require')`、`config.ts` 非 Docker 分支及 `Dockerfile`/CI 中的 `sed` 注入；清理 `key-utils.ts`、`validator.ts` 死代码并修复 `tsconfig.json` / `codeql.yml` / Jest SVG Mock
 
 ## Roadmap
 
