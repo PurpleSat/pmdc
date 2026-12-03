@@ -3036,26 +3036,7 @@ function PlayPageClient() {
       <PageLayout activePath='/play'>
         <div className='flex items-center justify-center min-h-screen bg-transparent'>
           <div className='w-full max-w-xs mx-auto px-6 flex flex-col items-center'>
-            <div className='relative mb-9 w-28 h-28 flex items-center justify-center'>
-              {/* 旋转的倒置 Logo（与中心 Logo 同尺寸、向下微移，叠成六角星） */}
-              <div
-                className='absolute inset-0 flex items-center justify-center translate-y-1.5 pointer-events-none'
-                aria-hidden='true'
-              >
-                <div
-                  style={{ transform: 'rotate(180deg)' }}
-                  className='flex items-center justify-center'
-                >
-                  <img
-                    src='/logo.png'
-                    alt=''
-                    className='w-24 h-24 object-contain animate-spin-[spin_0.5s_linear_infinite] opacity-80 select-none'
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                  />
-                </div>
-              </div>
+            <div className='relative mb-9 w-36 h-36 flex items-center justify-center'>
               {/* Logo */}
               <div className='relative w-24 h-24 flex items-center justify-center'>
                 <img
@@ -3251,61 +3232,51 @@ function PlayPageClient() {
                     aria-valuenow={videoLoadProgress}
                     className='absolute inset-0 bg-black/80 backdrop-blur-sm rounded-xl flex items-center justify-center z-[500] transition-all duration-300'
                   >
-                    <div className='flex flex-col items-center'>
-                      <div className='relative w-24 h-24 flex items-center justify-center'>
-                        <svg
-                          viewBox='0 0 96 96'
-                          className='w-full h-full -rotate-90 drop-shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                          aria-hidden='true'
-                        >
-                          <defs>
-                            <linearGradient
-                              id='pm-video-ring-grad'
-                              x1='0%'
-                              y1='0%'
-                              x2='100%'
-                              y2='100%'
-                            >
-                              <stop offset='0%' stopColor='#6ee7b7' />
-                              <stop offset='50%' stopColor='#10b981' />
-                              <stop offset='100%' stopColor='#059669' />
-                            </linearGradient>
-                          </defs>
-                          <circle
-                            cx='48'
-                            cy='48'
-                            r='40'
-                            fill='none'
-                            stroke='rgba(255,255,255,0.14)'
-                            strokeWidth='5'
-                          />
-                          <circle
-                            cx='48'
-                            cy='48'
-                            r='40'
-                            fill='none'
-                            stroke='url(#pm-video-ring-grad)'
-                            strokeWidth='5'
-                            strokeLinecap='round'
-                            strokeDasharray={251.33}
-                            strokeDashoffset={
-                              251.33 * (1 - videoLoadProgress / 100)
-                            }
-                            className='transition-[stroke-dashoffset] duration-200 ease-out'
-                          />
-                        </svg>
-                        <span className='absolute text-lg font-semibold text-white tabular-nums tracking-tight select-none'>
-                          {videoLoadProgress}%
-                        </span>
-                      </div>
-                      <p
-                        className='mt-5 text-sm text-white/85'
+                    <div className='relative w-24 h-24 flex items-center justify-center'>
+                      <svg
+                        viewBox='0 0 96 96'
+                        className='w-full h-full -rotate-90 drop-shadow-[0_0_12px_rgba(16,185,129,0.35)]'
                         aria-hidden='true'
                       >
-                        {videoLoadingStage === 'sourceChanging'
-                          ? '正在切换播放源...'
-                          : '正在加载视频...'}
-                      </p>
+                        <defs>
+                          <linearGradient
+                            id='pm-video-ring-grad'
+                            x1='0%'
+                            y1='0%'
+                            x2='100%'
+                            y2='100%'
+                          >
+                            <stop offset='0%' stopColor='#6ee7b7' />
+                            <stop offset='50%' stopColor='#10b981' />
+                            <stop offset='100%' stopColor='#059669' />
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          cx='48'
+                          cy='48'
+                          r='40'
+                          fill='none'
+                          stroke='rgba(255,255,255,0.14)'
+                          strokeWidth='5'
+                        />
+                        <circle
+                          cx='48'
+                          cy='48'
+                          r='40'
+                          fill='none'
+                          stroke='url(#pm-video-ring-grad)'
+                          strokeWidth='5'
+                          strokeLinecap='round'
+                          strokeDasharray={251.33}
+                          strokeDashoffset={
+                            251.33 * (1 - videoLoadProgress / 100)
+                          }
+                          className='transition-[stroke-dashoffset] duration-200 ease-out'
+                        />
+                      </svg>
+                      <span className='absolute text-lg font-semibold text-white tabular-nums tracking-tight select-none'>
+                        {videoLoadProgress}%
+                      </span>
                     </div>
                   </div>
                 )}
