@@ -246,6 +246,19 @@ export class DbManager {
     }
   }
 
+  async acquireCronLock(token: string, ttlMs: number): Promise<boolean> {
+    if (this.storage && typeof this.storage.acquireCronLock === 'function') {
+      return this.storage.acquireCronLock(token, ttlMs);
+    }
+    return true;
+  }
+
+  async releaseCronLock(token: string): Promise<void> {
+    if (this.storage && typeof this.storage.releaseCronLock === 'function') {
+      await this.storage.releaseCronLock(token);
+    }
+  }
+
   // =========================================================================
   // 跳过片头片尾配置 (单剧集记忆)
   // =========================================================================

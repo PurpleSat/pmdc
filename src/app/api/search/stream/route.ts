@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { getClientIp } from '@/lib/client-ip';
 import { ApiSite } from '@/lib/config';
-import { checkSearchRateLimit, runSearch } from '@/lib/search-engine';
+import { checkDistributedRateLimit, runSearch } from '@/lib/search-engine';
 import { resolveAccessibleSites } from '@/lib/site-access';
 
 /**
@@ -15,7 +15,7 @@ import { resolveAccessibleSites } from '@/lib/site-access';
  */
 export async function GET(request: Request) {
   const ip = getClientIp(request as { headers: Headers });
-  if (!checkSearchRateLimit(ip)) {
+  if (!(await checkDistributedRateLimit(ip))) {
     return NextResponse.json(
       { error: '搜索请求过于频繁，请稍后再试' },
       { status: 429 }

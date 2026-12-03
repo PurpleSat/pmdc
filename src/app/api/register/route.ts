@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getClientIp, UNKNOWN_IP } from '@/lib/client-ip';
 import {
   getConfig,
@@ -103,6 +104,7 @@ export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     if (!(await checkRateLimit(ip))) {
+      logSecurityAudit({ event: 'register_rate_limited', outcome: 'denied', ip });
       return NextResponse.json(
         { error: '请求过于频繁，请 1 分钟后再试' },
         { status: 429 }
@@ -286,6 +288,13 @@ export async function POST(req: NextRequest) {
         await persistNewUserGroup(username, assignedGroup);
       }
 
+      logSecurityAudit({
+        event: 'register_success',
+        outcome: 'success',
+        actor: username,
+        ip,
+        detail: `group=${assignedGroup || 'default'}`,
+      });
       const response = NextResponse.json({ ok: true, group: assignedGroup });
       const cookieValue = await buildAuthCookieValue(username, 'user');
       setAuthCookies(response, req, cookieValue, username, 'user');

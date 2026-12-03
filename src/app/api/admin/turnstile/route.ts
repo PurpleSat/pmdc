@@ -2,7 +2,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   getConfig,
   invalidateConfigCache,
@@ -11,7 +13,6 @@ import {
 import { readLimitedJson } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 import { getStorage } from '@/lib/db';
-import { resolveTurnstileConfig } from '@/lib/turnstile';
 import { IStorage } from '@/lib/types';
 
 const bad = (error: string, status = 400) =>
@@ -64,23 +65,19 @@ export async function POST(request: NextRequest) {
       const adminConfig = await getConfig();
       const storage: IStorage | null = getStorage();
 
-      const prev = resolveTurnstileConfig(adminConfig);
       adminConfig.TurnstileConfig = {
         Enabled: body.Enabled,
         EnableLogin: body.EnableLogin,
         EnableRegister: body.EnableRegister,
         SiteKey: siteKey,
-        SecretKey: secretKey || prev.SecretKey,
+        SecretKey: secretKey,
       };
-      // 若用户明确清空 SecretKey（且未启用验证），允许保存空字符串
-      if (body.SecretKey.trim() === '') {
-        adminConfig.TurnstileConfig.SecretKey = '';
-      }
 
       if (storage && typeof (storage as any).setAdminConfig === 'function') {
         await (storage as any).setAdminConfig(adminConfig);
       }
       invalidateConfigCache();
+      logSecurityAudit({ event: 'admin_turnstile_update', outcome: 'success', actor: authUser.username, ip: getClientIp(request), detail: `enabled=${body.Enabled}` });
 
       return NextResponse.json(
         { ok: true },

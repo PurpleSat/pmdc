@@ -2,7 +2,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   getConfig,
   invalidateConfigCache,
@@ -176,6 +178,7 @@ export async function POST(request: NextRequest) {
         await (storage as any).setAdminConfig(adminConfig);
       }
       invalidateConfigCache();
+      logSecurityAudit({ event: `admin_invite_${action}`, outcome: 'success', actor: authUser.username, ip: getClientIp(request) });
       return NextResponse.json(
         { ok: true },
         { headers: { 'Cache-Control': 'no-store' } }

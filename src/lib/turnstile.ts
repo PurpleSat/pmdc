@@ -48,9 +48,11 @@ export function resolveTurnstileConfig(
       typeof raw.EnableLogin === 'boolean' ? raw.EnableLogin : true,
     EnableRegister:
       typeof raw.EnableRegister === 'boolean' ? raw.EnableRegister : true,
-    SiteKey: typeof raw.SiteKey === 'string' ? raw.SiteKey.trim() : envSiteKey,
+    SiteKey:
+      (typeof raw.SiteKey === 'string' ? raw.SiteKey.trim() : '') || envSiteKey,
     SecretKey:
-      typeof raw.SecretKey === 'string' ? raw.SecretKey.trim() : envSecretKey,
+      (typeof raw.SecretKey === 'string' ? raw.SecretKey.trim() : '') ||
+      envSecretKey,
   };
 }
 

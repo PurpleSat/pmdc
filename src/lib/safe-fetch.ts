@@ -1,8 +1,45 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { checkUpstreamDnsSafety, checkUpstreamUrlSafety } from './ssrf-guard';
+import { checkUpstreamDnsSafety } from './ssrf-guard';
 
 const MAX_REDIRECTS = 3;
 const DEFAULT_FETCH_TIMEOUT_MS = 15000;
+
+type UndiciAgentLike = {
+  close?: () => Promise<void>;
+};
+
+/**
+ * 构造绑定到指定已校验公网 IP 的 undici Agent（保留原 Host 头与 TLS SNI），
+ * 消除 checkUpstreamDnsSafety 与 fetch() 两次独立 DNS 查询之间的 TOCTOU DNS Rebinding 窗口。
+ */
+function createPinnedIpDispatcher(
+  ip: string,
+  family: 4 | 6
+): UndiciAgentLike | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Agent: UndiciAgent } = require('undici') as typeof import('undici');
+    return new UndiciAgent({
+      connect: {
+        lookup: (
+          _hostname: string,
+          options: any,
+          cb?: any
+        ) => {
+          const callback = typeof options === 'function' ? options : cb;
+          if (!callback) return;
+          if (typeof options === 'object' && options && (options as { all?: boolean }).all) {
+            callback(null, [{ address: ip, family }]);
+          } else {
+            callback(null, ip, family);
+          }
+        },
+      },
+    });
+  } catch {
+    return undefined;
+  }
+}
 
 /** 跨源重定向时剥离敏感认证请求头，避免凭据泄露给第三方目标 */
 function buildRedirectInit(
@@ -66,17 +103,31 @@ export async function safeFetch(
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const literalSafety = checkUpstreamUrlSafety(current);
-      if (!literalSafety.ok) {
-        throw new Error(`拒绝访问不安全的上游地址: ${literalSafety.reason}`);
-      }
-
       const dnsSafety = await checkUpstreamDnsSafety(current);
       if (!dnsSafety.ok) {
         throw new Error(`拒绝访问不安全的上游地址: ${dnsSafety.reason}`);
       }
 
-      const res = await fetch(current, { ...currentInit, redirect: 'manual' });
+      const dispatcher =
+        dnsSafety.resolvedIp && dnsSafety.resolvedFamily
+          ? createPinnedIpDispatcher(dnsSafety.resolvedIp, dnsSafety.resolvedFamily)
+          : undefined;
+
+      let res: Response;
+      try {
+        const fetchOpts: RequestInit & { dispatcher?: UndiciAgentLike } = {
+          ...currentInit,
+          redirect: 'manual',
+          ...(dispatcher ? { dispatcher } : {}),
+        };
+        res = await fetch(current, fetchOpts);
+      } catch (err) {
+        void dispatcher?.close?.().catch(() => undefined);
+        throw err;
+      }
+
+      // undici Agent.close() 会等待当前响应体读取完毕后再优雅释放连接池
+      void dispatcher?.close?.().catch(() => undefined);
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');

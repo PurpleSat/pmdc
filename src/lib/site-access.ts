@@ -57,6 +57,18 @@ export async function resolveAccessibleSites(
 ): Promise<AccessResult> {
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
   if (storageType === 'localstorage') {
+    // 纵深防御：localstorage 启用访问密码时，路由层同样校验签名会话
+    if (process.env.PASSWORD) {
+      const user = await getVerifiedAuthUser(request as NextRequest, {
+        checkBan: false,
+      });
+      if (!user) {
+        return {
+          ok: false,
+          response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+        };
+      }
+    }
     return {
       ok: true,
       sites: await getAvailableApiSites(),
@@ -101,14 +113,12 @@ export async function resolveAccessibleSite(
   const site = access.sites.find((s) => s.key === key);
   if (site) return { ok: true, site, role: access.role };
 
-  // 区分“源不存在/已禁用”与“存在但当前分组无权访问”，便于前端给出准确提示
-  const all = await getAvailableApiSites();
-  const exists = all.some((s) => s.key === key);
+  // 统一错误响应，防止未授权用户通过状态码差异探测隐藏资源站 Key
   return {
     ok: false,
     response: NextResponse.json(
-      { error: exists ? '当前用户组无权访问该资源站' : '无效的API来源' },
-      { status: exists ? 403 : 400 }
+      { error: '资源站不存在或当前用户组无权访问' },
+      { status: 403 }
     ),
   };
 }

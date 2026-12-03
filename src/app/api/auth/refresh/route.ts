@@ -13,6 +13,10 @@ import { buildAuthCookieValue, setAuthCookies } from '@/lib/cookies';
  * 安全性：角色只来自服务端配置，不信任任何请求参数；重定向目标固定，
  * 不接受外部传入，避免开放重定向。
  */
+const REFRESH_COOLDOWN_MS = 5000;
+const MAX_COOLDOWN_ENTRIES = 1000;
+const refreshCooldownMap = new Map<string, number>();
+
 export async function GET(request: NextRequest) {
   const home = new URL('/', request.url);
 
@@ -28,7 +32,17 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    invalidateConfigCache(); // 避免进程内缓存滞后导致刚提权的用户仍被判为普通用户
+    // 按用户独立限频（5 秒冷却）再触发强制清缓存，防止普通用户高频调用打穿进程缓存放大 Redis 读压力
+    const now = Date.now();
+    const lastRefresh = refreshCooldownMap.get(authUser.username) ?? 0;
+    if (now - lastRefresh > REFRESH_COOLDOWN_MS) {
+      if (refreshCooldownMap.size >= MAX_COOLDOWN_ENTRIES) {
+        const oldestKey = refreshCooldownMap.keys().next().value;
+        if (oldestKey !== undefined) refreshCooldownMap.delete(oldestKey);
+      }
+      refreshCooldownMap.set(authUser.username, now);
+      invalidateConfigCache();
+    }
     const config = await getConfig();
     const entry = config.UserConfig?.Users?.find(
       (u) => u.username === authUser.username

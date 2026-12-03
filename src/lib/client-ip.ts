@@ -41,25 +41,27 @@ function sanitizeIp(value: string | null | undefined): string | null {
 
 export function getClientIp(request: HeaderSource): string {
   const isProd = process.env.NODE_ENV === 'production';
+  const getHeader = (name: string): string | null =>
+    typeof request?.headers?.get === 'function' ? request.headers.get(name) : null;
 
   // 1. 运行时/平台直接提供的连接地址（不是请求头，无法被客户端伪造）
-  const direct = sanitizeIp(typeof request.ip === 'string' ? request.ip : null);
+  const direct = sanitizeIp(typeof request?.ip === 'string' ? request.ip : null);
   if (direct) return direct;
 
   // 2. Cloudflare
   if (envFlag('TRUST_CF_CONNECTING_IP')) {
-    const cf = sanitizeIp(request.headers.get('cf-connecting-ip'));
+    const cf = sanitizeIp(getHeader('cf-connecting-ip'));
     if (cf) return cf;
   }
 
   // 3. Nginx 等代理设置的 X-Real-IP
   if (envFlag('TRUST_X_REAL_IP')) {
-    const real = sanitizeIp(request.headers.get('x-real-ip'));
+    const real = sanitizeIp(getHeader('x-real-ip'));
     if (real) return real;
   }
 
   // 4. X-Forwarded-For：显式声明 TRUST_X_FORWARDED_FOR=true（或非生产调试环境）时按可信跳数读取
-  const xff = request.headers.get('x-forwarded-for');
+  const xff = getHeader('x-forwarded-for');
   if (xff && (envFlag('TRUST_X_FORWARDED_FOR') || !isProd)) {
     const chain = xff.split(',').map((s) => s.trim()).filter(Boolean);
     if (chain.length > 0) {

@@ -3,7 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   commitConfigCache,
   getConfig,
@@ -16,7 +18,7 @@ import { getStorage } from '@/lib/db';
 const siteConfigSchema = z.object({
   SiteName: z.string().min(1, '站点名称不能为空').max(100, '站点名称过长'),
   Announcement: z.string().max(5000, '公告内容过长'),
-  SearchDownstreamMaxPage: z.number().int('页数必须是整数').min(1, '页数不能小于1').max(100, '页数限制过大'),
+  SearchDownstreamMaxPage: z.number().int('页数必须是整数').min(1, '页数不能小于1').max(5, '最大搜索页数不能超过 5 页'),
   SiteInterfaceCacheTime: z.number().int('缓存时间必须是整数').min(0, '缓存时间不能为负').max(86400 * 7, '缓存时间不能超过 7 天（604800 秒）'),
   ImageProxy: z
     .string()
@@ -86,6 +88,7 @@ export async function POST(request: NextRequest) {
         await (storage as any).setAdminConfig(adminConfig);
       }
       commitConfigCache(adminConfig);
+      logSecurityAudit({ event: 'admin_site_update', outcome: 'success', actor: username, ip: getClientIp(request) });
 
       return NextResponse.json(
         { ok: true },

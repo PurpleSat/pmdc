@@ -69,39 +69,40 @@ function mapApiSearchItems(
   return out;
 }
 
-function extractEpisodesAndTitles(vodPlayUrl?: string): {
+export function extractEpisodesAndTitles(vodPlayUrl?: string): {
   episodes: string[];
   episodes_titles: string[];
 } {
-  let episodes: string[] = [];
-  let titles: string[] = [];
+  let bestPairs: Array<{ url: string; title: string }> = [];
 
   if (vodPlayUrl) {
-    const m3u8Regex = /\$(https?:\/\/[^"'\s]+?\.m3u8)/g;
     const vodPlayUrlArray = vodPlayUrl.split('$$$');
-    vodPlayUrlArray.forEach((url: string) => {
-      const matches = url.match(m3u8Regex) || [];
-      if (matches.length > episodes.length) {
-        episodes = matches;
-        const matchTitles: string[] = [];
-        url.split('#').forEach((segment: string) => {
-          const parts = segment.split('$');
-          if (parts.length >= 2 && /\.m3u8/i.test(parts[1])) {
-            matchTitles.push(parts[0].trim());
-          }
-        });
-        titles = matchTitles;
+    for (const sourceBlock of vodPlayUrlArray) {
+      const seen = new Set<string>();
+      const pairs: Array<{ url: string; title: string }> = [];
+      for (const segment of sourceBlock.split('#')) {
+        const dollarIdx = segment.indexOf('$');
+        if (dollarIdx < 0) continue;
+        const rawTitle = segment.slice(0, dollarIdx).trim();
+        let rawUrl = segment.slice(dollarIdx + 1).trim();
+        // 兼容部分源站链接后附带 "(备注)" 的格式，同时保留 ?token=... 查询参数
+        const parenIndex = rawUrl.indexOf('(');
+        if (parenIndex > 0) rawUrl = rawUrl.slice(0, parenIndex).trim();
+        if (!/^https?:\/\/[^"'\s]+?\.m3u8(\?[^"'\s]*)?$/i.test(rawUrl)) continue;
+        if (seen.has(rawUrl)) continue;
+        seen.add(rawUrl);
+        pairs.push({ url: rawUrl, title: rawTitle });
       }
-    });
+      if (pairs.length > bestPairs.length) {
+        bestPairs = pairs;
+      }
+    }
   }
 
-  episodes = Array.from(new Set(episodes)).map((link: string) => {
-    link = link.substring(1);
-    const parenIndex = link.indexOf('(');
-    return parenIndex > 0 ? link.substring(0, parenIndex) : link;
-  });
-
-  return { episodes, episodes_titles: titles };
+  return {
+    episodes: bestPairs.map((p) => p.url),
+    episodes_titles: bestPairs.map((p) => p.title),
+  };
 }
 
 export interface SearchFromApiOptions {
@@ -168,6 +169,7 @@ export async function searchFromApi(
       });
 
       if (!response.ok) {
+        await response.body?.cancel?.().catch(() => undefined);
         if (!opts.signal?.aborted) opts.onFailure?.();
         return [];
       }
@@ -194,7 +196,7 @@ export async function searchFromApi(
     const config = await getConfig();
     const MAX_SEARCH_PAGES: number = Math.min(
       Math.max(Number(config.SiteConfig.SearchDownstreamMaxPage) || 1, 1),
-      3
+      5
     );
 
     const pageCount = data.pagecount || 1;
@@ -223,6 +225,7 @@ export async function searchFromApi(
             });
 
             if (!pageResponse.ok) {
+              await pageResponse.body?.cancel?.().catch(() => undefined);
               return [];
             }
 
@@ -295,6 +298,7 @@ export async function getDetailFromApi(
     });
 
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => undefined);
       throw new Error(`详情请求失败: ${response.status}`);
     }
 
@@ -314,21 +318,28 @@ export async function getDetailFromApi(
 
   const videoDetail = data.list[0];
   let episodes: string[] = [];
+  let episodesTitles: string[] = [];
 
   if (typeof videoDetail.vod_play_url === 'string' && videoDetail.vod_play_url) {
-    const playSources = videoDetail.vod_play_url.split('$$$');
-    if (playSources.length > 0) {
-      const mainSource = playSources[0];
-      const episodeList = mainSource.split('#');
-      episodes = episodeList
-        .map((ep: string) => {
-          const parts = ep.split('$');
-          return parts.length > 1 ? parts[1] : '';
-        })
-        .filter(
-          (url: string) =>
-            url && (url.startsWith('http://') || url.startsWith('https://'))
-        );
+    const extracted = extractEpisodesAndTitles(videoDetail.vod_play_url);
+    if (extracted.episodes.length > 0) {
+      episodes = extracted.episodes;
+      episodesTitles = extracted.episodes_titles;
+    } else {
+      const playSources = videoDetail.vod_play_url.split('$$$');
+      if (playSources.length > 0) {
+        const mainSource = playSources[0];
+        const episodeList = mainSource.split('#');
+        episodes = episodeList
+          .map((ep: string) => {
+            const parts = ep.split('$');
+            return parts.length > 1 ? parts[1] : '';
+          })
+          .filter(
+            (url: string) =>
+              url && (url.startsWith('http://') || url.startsWith('https://'))
+          );
+      }
     }
   }
 
@@ -342,6 +353,7 @@ export async function getDetailFromApi(
     title: typeof videoDetail.vod_name === 'string' ? videoDetail.vod_name : '',
     poster: sanitizePosterUrl(videoDetail.vod_pic),
     episodes,
+    ...(episodesTitles.length > 0 ? { episodes_titles: episodesTitles } : {}),
     source: apiSite.key,
     source_name: apiSite.name,
     class: videoDetail.vod_class,
@@ -376,6 +388,7 @@ async function handleSpecialSourceDetail(
     });
 
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => undefined);
       throw new Error(`详情页请求失败: ${response.status}`);
     }
 

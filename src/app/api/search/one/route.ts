@@ -3,14 +3,14 @@ import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/client-ip';
 import { getCacheTime } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
-import { checkSearchRateLimit } from '@/lib/search-engine';
+import { checkDistributedRateLimit } from '@/lib/search-engine';
 import { resolveAccessibleSites } from '@/lib/site-access';
 
 // OrionTV 兼容接口
 export async function GET(request: Request) {
   // 🛡️ 安全加固 (SEC-NEW-09)：接入统一的搜索限流，防止绕过 /api/search 的频控刷单源接口
   const ip = getClientIp(request as { headers: Headers });
-  if (!checkSearchRateLimit(ip)) {
+  if (!(await checkDistributedRateLimit(ip))) {
     return NextResponse.json(
       { result: null, error: '搜索请求过于频繁，请稍后再试' },
       { status: 429 }

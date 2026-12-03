@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 
 import './globals.css';
 import 'sweetalert2/dist/sweetalert2.min.css';
@@ -9,9 +10,8 @@ import { getPublicTurnstileConfig, PublicTurnstileState } from '@/lib/turnstile'
 
 import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
-import { DownloadBubble } from '../lib/Download/DownloadBubble';
 import { DownloadProvider } from '../lib/Download/DownloadContext';
-import { DownloadPanel } from '../lib/Download/DownloadPanel';
+import { DownloadShell } from '../lib/Download/DownloadShell';
 
 // 2.8.10：Docker-only 架构直接声明动态渲染，移除 Dockerfile/CI 中的 sed 注入
 export const dynamic = 'force-dynamic';
@@ -40,9 +40,6 @@ export async function generateMetadata(): Promise<Metadata> {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  minimumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   themeColor: '#000000',
 };
@@ -85,11 +82,14 @@ export default async function RootLayout({
     TURNSTILE: turnstile,
   };
 
+  const nonce = (await headers()).get('x-nonce') || undefined;
+
   return (
     <html lang='zh-CN' suppressHydrationWarning>
       <head>
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig).replace(/</g, '\\u003c')};`,
           }}
@@ -103,12 +103,12 @@ export default async function RootLayout({
           defaultTheme='system'
           enableSystem
           disableTransitionOnChange
+          nonce={nonce}
         >
           <SiteProvider siteName={siteName} announcement={announcement}>
             <DownloadProvider>
               {children}
-              <DownloadBubble />
-              <DownloadPanel />
+              <DownloadShell />
             </DownloadProvider>
           </SiteProvider>
         </ThemeProvider>

@@ -3,7 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   commitConfigCache,
   getConfig,
@@ -72,7 +74,7 @@ export async function POST(request: NextRequest) {
     const body = parsedBody.data;
 
     const {
-      targetUsername,
+      targetUsername: rawTargetUsername,
       targetPassword,
       allowRegister,
       action,
@@ -82,6 +84,7 @@ export async function POST(request: NextRequest) {
       allowRegister?: boolean;
       action?: (typeof ACTIONS)[number];
     };
+    let targetUsername = rawTargetUsername;
 
     if (!action || !ACTIONS.includes(action)) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
@@ -96,6 +99,8 @@ export async function POST(request: NextRequest) {
       if (!uRes.success) {
         return NextResponse.json({ error: uRes.error.issues[0].message }, { status: 400 });
       }
+      // 使用经 Zod .trim() 规范化后的用户名，避免首尾空格绕过重名校验并污染 Redis 键空间
+      targetUsername = uRes.data;
       const pRes = passwordSchema.safeParse(targetPassword);
       if (!pRes.success) {
         return NextResponse.json({ error: pRes.error.issues[0].message }, { status: 400 });
@@ -133,7 +138,7 @@ export async function POST(request: NextRequest) {
           (u) => u.username === username
         );
         if (!userEntry || userEntry.role !== 'admin') {
-          return NextResponse.json({ error: '权限不足' }, { status: 401 });
+          return NextResponse.json({ error: '权限不足' }, { status: 403 });
         }
         operatorRole = 'admin';
       }
@@ -236,7 +241,7 @@ export async function POST(request: NextRequest) {
             if (isTargetAdmin && operatorRole !== 'owner') {
               return NextResponse.json(
                 { error: '仅站长可封禁管理员' },
-                { status: 401 }
+                { status: 403 }
               );
             }
             if (!adminMayTakeOverAccount(adminConfig, username, targetUsername!)) {
@@ -259,7 +264,7 @@ export async function POST(request: NextRequest) {
             if (isTargetAdmin && operatorRole !== 'owner') {
               return NextResponse.json(
                 { error: '仅站长可操作管理员' },
-                { status: 401 }
+                { status: 403 }
               );
             }
             if (!adminMayTakeOverAccount(adminConfig, username, targetUsername!)) {
@@ -287,7 +292,7 @@ export async function POST(request: NextRequest) {
             if (operatorRole !== 'owner') {
               return NextResponse.json(
                 { error: '仅站长可设置管理员' },
-                { status: 401 }
+                { status: 403 }
               );
             }
             targetEntry.role = 'admin';
@@ -309,7 +314,7 @@ export async function POST(request: NextRequest) {
             if (operatorRole !== 'owner') {
               return NextResponse.json(
                 { error: '仅站长可取消管理员' },
-                { status: 401 }
+                { status: 403 }
               );
             }
             targetEntry.role = 'user';
@@ -329,7 +334,7 @@ export async function POST(request: NextRequest) {
             if (targetEntry.role === 'owner') {
               return NextResponse.json(
                 { error: '无法修改站长密码' },
-                { status: 401 }
+                { status: 403 }
               );
             }
 
@@ -340,7 +345,7 @@ export async function POST(request: NextRequest) {
             ) {
               return NextResponse.json(
                 { error: '仅站长可修改其他管理员密码' },
-                { status: 401 }
+                { status: 403 }
               );
             }
 
@@ -383,7 +388,7 @@ export async function POST(request: NextRequest) {
             if (isTargetAdmin && operatorRole !== 'owner') {
               return NextResponse.json(
                 { error: '仅站长可删除管理员' },
-                { status: 401 }
+                { status: 403 }
               );
             }
 
@@ -426,6 +431,14 @@ export async function POST(request: NextRequest) {
       if (postConfigPersistAction) {
         await postConfigPersistAction();
       }
+
+      logSecurityAudit({
+        event: `admin_user_${action}`,
+        outcome: 'success',
+        actor: username,
+        target: action === 'setAllowRegister' ? String(allowRegister) : targetUsername,
+        ip: getClientIp(request),
+      });
 
       const response = NextResponse.json(
         { ok: true },

@@ -86,9 +86,11 @@ export interface IStorage {
   getAdminConfig(): Promise<AdminConfig | null>;
   setAdminConfig(config: AdminConfig): Promise<void>;
 
-  // Cron 轮转游标
+  // Cron 轮转游标与多副本分布式锁
   getCronCursor?(): Promise<number>;
   setCronCursor?(cursor: number): Promise<void>;
+  acquireCronLock?(token: string, ttlMs: number): Promise<boolean>;
+  releaseCronLock?(token: string): Promise<void>;
 
   // ==========================================
   // 以下是正式回归接口的全局扩展能力

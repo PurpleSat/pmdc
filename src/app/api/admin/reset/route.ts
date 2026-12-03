@@ -2,7 +2,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import { resetConfig } from '@/lib/config';
 import { checkCsrf } from '@/lib/csrf-guard';
 
@@ -33,6 +35,7 @@ export async function POST(request: NextRequest) {
 
   try {
     await resetConfig();
+    logSecurityAudit({ event: 'admin_config_reset', outcome: 'success', actor: username, ip: getClientIp(request) });
 
     return NextResponse.json(
       { ok: true },

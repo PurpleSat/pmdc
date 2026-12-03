@@ -1,6 +1,6 @@
 'use client';
 
-import {Clover, Film, Home, Radio, Search } from 'lucide-react';
+import {Clover, Film, Home, Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -24,11 +24,6 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
       icon: Clover,
       label: '浏览',
       href: '/source-browser',
-    },
-    {
-      icon: Radio,
-      label: '解析',
-      href: '/parser',
     },
     {
       icon: Film,

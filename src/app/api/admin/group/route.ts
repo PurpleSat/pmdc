@@ -3,7 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { UserGroupDef } from '@/lib/admin.types';
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   commitConfigCache,
   getConfig,
@@ -169,6 +171,7 @@ export async function POST(request: NextRequest) {
         await (storage as any).setAdminConfig(adminConfig);
       }
       commitConfigCache(adminConfig);
+      logSecurityAudit({ event: `admin_group_${action}`, outcome: 'success', actor: authUser.username, target: typeof body.id === 'string' ? body.id : typeof body.targetUsername === 'string' ? body.targetUsername : undefined, ip: getClientIp(request) });
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     });
   } catch (error) {

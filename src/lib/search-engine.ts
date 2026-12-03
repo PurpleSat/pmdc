@@ -1,4 +1,5 @@
 import { ApiSite } from '@/lib/config';
+import { db } from '@/lib/db';
 import { searchFromApi } from '@/lib/downstream';
 import { SearchResult } from '@/lib/types';
 
@@ -186,7 +187,7 @@ function cacheSet(key: string, data: SearchResult[]) {
 // 2. 有界容量（MAX_RATE_ENTRIES）+ FIFO 淘汰，防止恶意伪造 IP 耗尽内存
 // ---------------------------------------------------------------------------
 const MAX_RATE_ENTRIES = 10000;
-const rateMap = new Map<string, { count: number; timestamp: number }>();
+const rateMap = new Map<string, { count: number; expiresAt: number }>();
 
 export function resetSearchRateLimit() {
   rateMap.clear();
@@ -202,16 +203,16 @@ export function checkSearchRateLimit(
   const key = `${bucket}:${ip}`;
   const entry = rateMap.get(key);
 
-  if (entry && now - entry.timestamp < windowMs) {
+  if (entry && now < entry.expiresAt) {
     if (entry.count >= maxRequests) return false;
     entry.count++;
     return true;
   }
 
-  // 惰性清理过期条目，且在达到容量上限时淘汰最旧条目，绝不无限增长也不 Fail-Open
+  // 惰性清理过期条目（按各自 expiresAt 判定，避免不同 windowMs 桶互相误清），达上限时 FIFO 淘汰
   if (rateMap.size >= MAX_RATE_ENTRIES) {
     for (const [k, v] of rateMap) {
-      if (now - v.timestamp >= windowMs) {
+      if (now >= v.expiresAt) {
         rateMap.delete(k);
       }
       if (rateMap.size < MAX_RATE_ENTRIES) break;
@@ -223,8 +224,28 @@ export function checkSearchRateLimit(
     }
   }
 
-  rateMap.set(key, { count: 1, timestamp: now });
+  rateMap.set(key, { count: 1, expiresAt: now + windowMs });
   return true;
+}
+
+/**
+ * 分布式限流（Redis 模式下使用全局滑动窗口 ZSET，多副本不放大配额；异常时安全回退进程内限流）
+ */
+export async function checkDistributedRateLimit(
+  ip: string,
+  maxRequests = 30,
+  windowMs = 60000,
+  bucket = 'search'
+): Promise<boolean> {
+  const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
+  if (storageType === 'localstorage') {
+    return checkSearchRateLimit(ip, maxRequests, windowMs, bucket);
+  }
+  try {
+    return await db.checkRateLimit(`rate_limit:${bucket}:${ip}`, maxRequests, windowMs);
+  } catch {
+    return checkSearchRateLimit(ip, maxRequests, windowMs, bucket);
+  }
 }
 
 export interface SourceChunk {
@@ -320,26 +341,26 @@ export async function runSearch(
       // 否则并发同词搜索会一起错过上面的在途表检查、各自重复抓取（检查-注册竞态）。
       // 全局信号量槽位改在 flight 内部获取，跟随者等待 flight 时不占用槽位；
       // 槽位获取失败（中止/超截止）时 flight 以空结果完成，语义与原跳过分支一致。
+      // 共享 flight 与单个请求方的 opts.signal 解耦：仅受 deadline 约束，
+      // 防止首个发起者关闭页面/取消搜索时中止共享抓取、误伤同词并发的跟随者。
       let firstCount = 0;
       const flightPromise = (async () => {
         let releaseSlot: (() => void) | null = null;
         try {
-          releaseSlot = await acquireGlobalSearchSlot(opts.signal, deadline);
+          releaseSlot = await acquireGlobalSearchSlot(undefined, deadline);
           if (!releaseSlot) return [];
           const all = await searchFromApi(site, query, {
             deadline,
-            signal: opts.signal,
             onFailure: () =>
               failedUntil.set(site.key, Date.now() + FAILURE_COOLDOWN_MS),
             onFirstPage: (first) => {
+              if (opts.signal?.aborted) return;
               firstCount = first.length;
               if (first.length)
                 opts.onChunk?.({ source: site.key, results: first });
             },
           });
-          if (!opts.signal?.aborted) {
-            cacheSet(key, all);
-          }
+          cacheSet(key, all);
           return all;
         } finally {
           inFlightSearches.delete(key);
@@ -348,9 +369,9 @@ export async function runSearch(
       })();
       inFlightSearches.set(key, flightPromise);
 
-      const all = await flightPromise;
+      const all = (await awaitWithAbort(flightPromise, opts.signal, deadline)) ?? [];
       perSite[index] = all;
-      if (all.length > firstCount) {
+      if (!opts.signal?.aborted && all.length > firstCount) {
         opts.onChunk?.({ source: site.key, results: all.slice(firstCount) });
       }
       markSiteComplete(site.key);

@@ -108,16 +108,32 @@ function getAuthSecret(): string {
   );
 }
 
-async function getCryptoKey() {
+let cachedKeySecret: string | null = null;
+let cachedCryptoKeyPromise: Promise<CryptoKey> | null = null;
+
+async function getCryptoKey(): Promise<CryptoKey> {
   const secret = getAuthSecret();
+  if (cachedKeySecret === secret && cachedCryptoKeyPromise) {
+    return cachedCryptoKeyPromise;
+  }
   const enc = new TextEncoder();
-  return await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign', 'verify']
-  );
+  cachedKeySecret = secret;
+  cachedCryptoKeyPromise = crypto.subtle
+    .importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign', 'verify']
+    )
+    .catch((err) => {
+      if (cachedKeySecret === secret) {
+        cachedKeySecret = null;
+        cachedCryptoKeyPromise = null;
+      }
+      throw err;
+    });
+  return cachedCryptoKeyPromise;
 }
 
 // 将 Buffer 转换为 Hex 字符串

@@ -57,6 +57,11 @@ const intervalId = setInterval(() => {
       clearInterval(intervalId);
       console.log('Server is up, stop polling.');
 
+      if (!process.env.CRON_SECRET) {
+        console.log('CRON_SECRET is not configured; skipping built-in hourly cron scheduler.');
+        return;
+      }
+
       // 服务器启动后，立即执行一次 cron 任务
       executeCronJob();
 

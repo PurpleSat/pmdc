@@ -86,7 +86,7 @@
 | ---- | ---- | ------ | ------ |
 | `SITE_NAME` | 站点名称 | 任意字符串 | purplemoon |
 | `ANNOUNCEMENT` | 站点公告 | 任意字符串 | 本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。 |
-| `NEXT_PUBLIC_SEARCH_MAX_PAGE` | 搜索接口可拉取的最大页数 | 1-50 | 5 |
+| `NEXT_PUBLIC_SEARCH_MAX_PAGE` | 搜索接口可拉取的最大页数（与后台配置及下游拉取上限统一为 1-5） | 1-5 | 1 |
 | `NEXT_PUBLIC_IMAGE_PROXY` | 默认的浏览器端图片代理 | `https://timis.dpdns.org/?url=` | 空 |
 | `NEXT_PUBLIC_AD_FINGERPRINTS` | 额外的广告“分片时长指纹”（构建时注入；也可在播放页控制台用 `__adLearn(开始秒, 结束秒)` 自助记录） | 多支用 `;` 分隔，同一支的分片时长（秒）用逗号分隔，如 `5.567,2.933,5.7,3.333,1.533` | 空 |
 | `TMDB_API_TOKEN` | 上映日程 TMDB 令牌 | API 读访问令牌 | 空 |
@@ -104,6 +104,7 @@
 | `TRUST_X_FORWARDED_FOR` | 设为 true 才会信任 `X-Forwarded-For` 头，并取**倒数第 N 个**地址（N 见 `TRUSTED_PROXY_HOPS`）。仅当前置代理会追加真实来源地址时开启 | true | 空 |
 | `TRUSTED_PROXY_HOPS` | `X-Forwarded-For` 链上你自己控制的代理层数，取倒数第 N 个 | 1-5 | 1 |
 | `COOKIE_SECURE` | 显式控制登录 Cookie 是否带 `Secure`。默认：生产环境下仅当请求实际经由 HTTPS（`X-Forwarded-Proto: https`）时才加。通过 `http://IP:3000` 直连时请保持默认或设为 false，否则浏览器会丢弃 Cookie 导致“登录后立即回到登录页” | true / false | 空（自动） |
+| `CRON_SECRET` | `/api/cron` 定时刷新播放记录/收藏接口的 Bearer 认证密钥。Docker 容器启动脚本 `start.js` 仅在配置该变量时启用内置每小时定时任务；多副本部署时通过 Redis 分布式锁防重入 | 32 字节随机 Hex | 空（跳过内置定时任务） |
 
 ### 存储方式
 
@@ -165,7 +166,12 @@ PurpleMoon 支持标准的苹果 CMS V10 API 格式。
 
 ## 更新记录
 
-- 更新说明见PM更新日志
+- **安全与稳定性修补（全面审计优化）**：
+  - **SSRF / 请求体 / 鉴权加固**：出站 `safeFetch` 增加 DNS 解析结果 IP 固定（防止 DNS Rebinding TOCTOU）；`readLimitedJson` 改为流式 UTF-8 字节限流防止分块超大包 OOM；`/api/auth/refresh` 补齐 5 秒按用户冷却；后台建号统一使用 `trim()` 后用户名；Redis 注册增加大小写无关原子占位锁 `u_lc:<name>`；CSRF 校验在启用 `TRUST_*` 代理标记时兼容 `X-Forwarded-Host`。
+  - **公网开放注册多租户加固**：`src/middleware.ts` 为每次页面请求生成加密级 `nonce` 下发动态 `Content-Security-Policy`（彻底移除 `script-src 'unsafe-inline'`，并补充 `frame-ancestors 'self'` 与 `form-action 'self'`）；`/api/search*`、`/api/detail`、`/api/release-calendar`、`/api/source-browser/*` 全面接入基于 Redis 的分布式滑动窗口限流；登录、注册、登出与所有 `/api/admin/*` 操作统一输出 `[AUDIT] {...}` 结构化 JSON 安全审计日志。
+  - **逻辑与性能优化**：修复多源搜索 Single-Flight 共享中止信号污染问题；修复 Cron 轮转游标单用户超限饥饿并新增 Redis 分布式锁；修复剧集解析截断 `.m3u8` 查询参数与去重标题错位，补全下游非 2xx 响应体释放；缓存 HMAC `CryptoKey`；压缩 `favicon.ico`（369 KB -> 8 KB）与 `logo.png`（369 KB -> 19 KB）；`DownloadPanel` 改为客户端按需懒加载并开启 `reactStrictMode: true`、移除移动端缩放禁用。
+  - **依赖与 CI 说明**：已将 `pnpm-workspace.yaml` 中的 `minimatch` 覆盖收窄为 `"minimatch@>=7.4.0": "^11.0.10"`，CI `pnpm audit` 升级为 `high+` 阻断；**源码构建前请先执行 `pnpm install` 刷新 `pnpm-lock.yaml`**。后续版本建议择机将停更的 `next-pwa@5.6.0` 迁移至 `@serwist/next` 并升级 `typescript`、`eslint` 与 `jest`。
+- 更多历史更新说明见 PM 更新日志
 
 ## Roadmap
 

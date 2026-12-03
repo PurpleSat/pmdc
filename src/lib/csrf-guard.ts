@@ -5,13 +5,32 @@ export type CsrfCheckResult =
   | { ok: true; response?: undefined }
   | { ok: false; response: NextResponse };
 
+function getExpectedHosts(request: NextRequest): Set<string> {
+  const hosts = new Set<string>();
+  const host = request.headers.get('host')?.trim();
+  if (host) hosts.add(host);
+
+  const trustProxy =
+    (process.env.TRUST_X_FORWARDED_FOR || '').trim().toLowerCase() === 'true' ||
+    (process.env.TRUST_X_REAL_IP || '').trim().toLowerCase() === 'true' ||
+    (process.env.TRUST_CF_CONNECTING_IP || '').trim().toLowerCase() === 'true';
+  if (trustProxy) {
+    const fwdHost = request.headers
+      .get('x-forwarded-host')
+      ?.split(',')[0]
+      ?.trim();
+    if (fwdHost) hosts.add(fwdHost);
+  }
+  return hosts;
+}
+
 export function checkCsrf(
   request: NextRequest,
   options: { requireJsonContentType?: boolean } = {}
 ): CsrfCheckResult {
   const { requireJsonContentType = true } = options;
   const origin = request.headers.get('origin');
-  const host = request.headers.get('host');
+  const expectedHosts = getExpectedHosts(request);
 
   // 🛡️ 安全加固 (SEC-NEW-04)：优先校验 Fetch Metadata 请求头，拦截显式跨站请求
   const secFetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
@@ -28,7 +47,7 @@ export function checkCsrf(
 
   if (origin) {
     try {
-      if (new URL(origin).host !== host) {
+      if (!expectedHosts.has(new URL(origin).host)) {
         console.warn(`[CSRF 拦截] 接口 ${request.nextUrl.pathname} 遇到异常的 Origin: ${origin}`);
         return {
           ok: false,
@@ -52,7 +71,7 @@ export function checkCsrf(
     const referer = request.headers.get('referer');
     if (referer) {
       try {
-        if (new URL(referer).host !== host) {
+        if (!expectedHosts.has(new URL(referer).host)) {
           console.warn(`[CSRF 拦截] 接口 ${request.nextUrl.pathname} 遇到异常的 Referer: ${referer}`);
           return {
             ok: false,

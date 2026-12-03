@@ -40,8 +40,8 @@ jobs:
       - name: Unit tests
         run: pnpm test --ci
 
-      - continue-on-error: true
-        run: pnpm audit --audit-level=moderate
+      - name: Security audit (high+)
+        run: pnpm audit --audit-level=high
 
       - name: Build (Docker-equivalent)
         run: pnpm run build

@@ -4,13 +4,13 @@ import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/client-ip';
 import { getCacheTime } from '@/lib/config';
 import { getDetailFromApi } from '@/lib/downstream';
-import { checkSearchRateLimit } from '@/lib/search-engine';
+import { checkDistributedRateLimit } from '@/lib/search-engine';
 import { resolveAccessibleSite } from '@/lib/site-access';
 
 export async function GET(request: Request) {
   // 🛡️ 安全加固 (SEC-NEW-09 / 2.8.10)：独立限流桶，避免与搜索接口配额串扰
   const ip = getClientIp(request as { headers: Headers });
-  if (!checkSearchRateLimit(ip, 60, 60000, 'detail')) {
+  if (!(await checkDistributedRateLimit(ip, 60, 60000, 'detail'))) {
     return NextResponse.json(
       { error: '请求过于频繁，请稍后再试' },
       { status: 429 }

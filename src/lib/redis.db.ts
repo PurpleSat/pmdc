@@ -508,8 +508,18 @@ export class RedisStorage implements IStorage {
     return `u:${user}:pwd`;
   }
 
+  private userLowerLockKey(userName: string): string {
+    return `u_lc:${userName.toLowerCase()}`;
+  }
+
   async registerUser(userName: string, password: string): Promise<void> {
     const hashedPassword = await hashPassword(password);
+    // 大小写无关的原子占位锁：防止并发同时注册 Alice 与 alice 绕过不区分大小写唯一性约束
+    const lowerKey = this.userLowerLockKey(userName);
+    const lowerClaimed = await this.client.set(lowerKey, userName, { NX: true });
+    if (lowerClaimed === null) {
+      throw new UserExistsError();
+    }
     // 原子判重：SET NX 只会让同名并发注册中的第一个成功，其余收到 null
     const created = await this.client.set(
       this.userPwdKey(userName),
@@ -517,6 +527,9 @@ export class RedisStorage implements IStorage {
       { NX: true }
     );
     if (created === null) {
+      if (typeof (this.client as any).del === 'function') {
+        await this.client.del(lowerKey).catch(() => undefined);
+      }
       throw new UserExistsError();
     }
     // 同步维护用户索引 Set
@@ -553,6 +566,7 @@ export class RedisStorage implements IStorage {
 
   async deleteUser(userName: string): Promise<void> {
     await this.client.del(this.userPwdKey(userName));
+    await this.client.del(this.userLowerLockKey(userName));
     await this.client.del(this.shKey(userName));
     await this.client.del(`memo:rate:${userName}`);
     if (typeof (this.client as any).sRem === 'function') {
@@ -699,6 +713,26 @@ export class RedisStorage implements IStorage {
 
   async setCronCursor(cursor: number): Promise<void> {
     await this.client.set(CRON_CURSOR_KEY, String(Math.max(0, Math.floor(cursor))));
+  }
+
+  async acquireCronLock(token: string, ttlMs: number): Promise<boolean> {
+    const ok = await this.client.set('cron:lock', token, {
+      NX: true,
+      PX: Math.max(5000, Math.floor(ttlMs)),
+    });
+    return ok !== null;
+  }
+
+  async releaseCronLock(token: string): Promise<void> {
+    const lua = `
+      if redis.call('GET', KEYS[1]) == ARGV[1] then
+        return redis.call('DEL', KEYS[1])
+      end
+      return 0
+    `;
+    if (typeof (this.client as any).eval === 'function') {
+      await this.client.eval(lua, { keys: ['cron:lock'], arguments: [token] });
+    }
   }
 
   // =========================================================================

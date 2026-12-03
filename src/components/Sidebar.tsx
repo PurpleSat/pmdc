@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Film, 
   Home, 
-  Radio, 
   Search 
 } from 'lucide-react';
 import Link from 'next/link';
@@ -170,11 +169,6 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       icon: Clover,
       label: '浏览',
       href: '/source-browser',
-    },
-    {
-      icon: Radio,
-      label: '解析',
-      href: '/parser',
     },
     {
       icon: Film,

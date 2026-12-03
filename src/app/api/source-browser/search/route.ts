@@ -3,12 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getClientIp } from '@/lib/client-ip';
 import { sanitizePosterUrl } from '@/lib/downstream';
-import { checkSearchRateLimit } from '@/lib/search-engine';
+import { checkDistributedRateLimit } from '@/lib/search-engine';
 import { fetchUpstreamJson, resolveBrowsableSite } from '@/lib/source-browser';
 
 export async function GET(req: NextRequest) {
   const ip = getClientIp(req);
-  if (!checkSearchRateLimit(ip, 60, 60000, 'source-browser')) {
+  if (!(await checkDistributedRateLimit(ip, 60, 60000, 'source-browser'))) {
     return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 });
   }
 

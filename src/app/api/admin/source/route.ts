@@ -2,7 +2,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
+import { getClientIp } from '@/lib/client-ip';
 import {
   commitConfigCache,
   getConfig,
@@ -210,6 +212,7 @@ export async function POST(request: NextRequest) {
         await (storage as any).setAdminConfig(adminConfig);
       }
       commitConfigCache(adminConfig);
+      logSecurityAudit({ event: `admin_source_${action}`, outcome: 'success', actor: username, target: typeof body.key === 'string' ? body.key : undefined, ip: getClientIp(request) });
 
       return NextResponse.json(
         { ok: true },

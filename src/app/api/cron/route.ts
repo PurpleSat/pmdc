@@ -11,6 +11,8 @@ import { parseRecordKey } from '@/lib/validation';
 // 软截止时间（24秒），确保在容器 / 反向代理 30 秒超时限制前安全退出并返回成功状态
 const CRON_SOFT_DEADLINE_MS = 24000;
 const CRON_DETAIL_CONCURRENCY = 4;
+const CRON_MAX_ITEMS_PER_USER = 50;
+const CRON_LOCK_TTL_MS = 55000;
 
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization');
@@ -55,6 +57,13 @@ async function refreshRecordAndFavorites() {
     (process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage') === 'localstorage'
   ) {
     console.log('跳过刷新：当前使用 localstorage 存储模式');
+    return;
+  }
+
+  const lockToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const locked = await db.acquireCronLock(lockToken, CRON_LOCK_TTL_MS).catch(() => true);
+  if (!locked) {
+    console.log('跳过刷新：另一实例正在执行 Cron 任务');
     return;
   }
 
@@ -116,7 +125,10 @@ async function refreshRecordAndFavorites() {
 
       try {
         const playRecords = await db.getAllPlayRecords(user);
-        const recordEntries = Object.entries(playRecords);
+        const recordEntries = Object.entries(playRecords).slice(
+          0,
+          CRON_MAX_ITEMS_PER_USER
+        );
         const totalRecords = recordEntries.length;
         let processedRecords = 0;
 
@@ -175,7 +187,10 @@ async function refreshRecordAndFavorites() {
 
       try {
         const favorites = await db.getAllFavorites(user);
-        const favEntries = Object.entries(favorites);
+        const favEntries = Object.entries(favorites).slice(
+          0,
+          CRON_MAX_ITEMS_PER_USER
+        );
         const totalFavorites = favEntries.length;
         let processedFavorites = 0;
 
@@ -230,7 +245,10 @@ async function refreshRecordAndFavorites() {
       processedUsers++;
     }
 
-    const nextCursor = (startIdx + processedUsers) % users.length;
+    // 若首名用户因记录过多触发 24s 软截止导致 processedUsers === 0，强制推进 1 位防止永久饥饿后续用户
+    const advanceBy =
+      processedUsers > 0 ? processedUsers : isTimeUp() && rotatedUsers.length > 0 ? 1 : 0;
+    const nextCursor = (startIdx + advanceBy) % users.length;
     await db.setCronCursor(nextCursor).catch((err) => {
       console.warn('保存 Cron 轮转游标失败:', err);
     });
@@ -238,5 +256,7 @@ async function refreshRecordAndFavorites() {
     console.log('刷新播放记录/收藏任务完成');
   } catch (err) {
     console.error('刷新播放记录/收藏任务启动失败', err);
+  } finally {
+    await db.releaseCronLock(lockToken).catch(() => undefined);
   }
 }

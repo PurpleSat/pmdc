@@ -21,7 +21,7 @@ overrides:
   # - CVE-2026-118764 & CVE-2026-140006 (minimatch 10.2.6 -> >=11.0.8, 仅限定 >=7.4.0 避免破坏旧版 3/5/6 CJS)
   # - CVE-2026-140012 (terser 5.51.2 -> >=5.51.4, 保留 7.x 不受影响)
   cross-spawn: "^7.1.0"
-  minimatch: "^11.0.10"
+  "minimatch@>=7.4.0": "^11.0.10"
   "terser@^5.0.0": "^5.51.4"
 
 auditConfig:

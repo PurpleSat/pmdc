@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
 import { getClientIp } from '@/lib/client-ip';
 import { readJsonLimited, safeFetch } from '@/lib/safe-fetch';
-import { checkSearchRateLimit } from '@/lib/search-engine';
+import { checkDistributedRateLimit } from '@/lib/search-engine';
 import { checkUpstreamUrlSafety } from '@/lib/ssrf-guard';
 
 const TMDB_GENRE_MAP: Record<number, string> = {
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
   }
 
   const ip = getClientIp(req);
-  if (!checkSearchRateLimit(ip, 30, 60000, 'release-calendar')) {
+  if (!(await checkDistributedRateLimit(ip, 30, 60000, 'release-calendar'))) {
     return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 });
   }
 

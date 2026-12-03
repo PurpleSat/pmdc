@@ -83,19 +83,47 @@ function getUtf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
 }
 
-/** 读取体积受限的 JSON 请求体（按 UTF-8 真实字节数校验），避免超大请求占用内存/CPU */
+/**
+ * 读取体积受限的 JSON 请求体（流式按 UTF-8 真实字节数拦截），
+ * 防止无 Content-Length 的 chunked 分块超大请求在校验前耗尽内存。
+ */
 export async function readLimitedJson(
   request: NextRequest,
   maxBytes = 8 * 1024
 ): Promise<{ ok: true; data: any } | { ok: false; status: number; error: string }> {
   const declared = Number(request.headers.get('content-length') || '0');
-  if (declared > maxBytes) {
+  if (Number.isFinite(declared) && declared > maxBytes) {
     return { ok: false, status: 413, error: '请求体过大' };
   }
   try {
-    const text = await request.text();
-    if (getUtf8ByteLength(text) > maxBytes) {
-      return { ok: false, status: 413, error: '请求体过大' };
+    let text: string;
+    if (request.body && typeof request.body.getReader === 'function') {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return { ok: false, status: 413, error: '请求体过大' };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      text = new TextDecoder().decode(merged);
+    } else {
+      text = await request.text();
+      if (getUtf8ByteLength(text) > maxBytes) {
+        return { ok: false, status: 413, error: '请求体过大' };
+      }
     }
     return { ok: true, data: JSON.parse(text) };
   } catch {

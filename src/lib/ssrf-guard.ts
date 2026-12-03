@@ -6,6 +6,9 @@ import dns from 'dns';
 export interface UrlSafetyResult {
   ok: boolean;
   reason?: string;
+  /** DNS 校验通过后解析出的首个公网 IP，供出站层做 IP 固定以防 DNS Rebinding (TOCTOU) */
+  resolvedIp?: string;
+  resolvedFamily?: 4 | 6;
 }
 
 /** 去掉 IPv6 方括号、结尾的点、zone id，并转小写 */
@@ -318,7 +321,12 @@ export async function checkUpstreamDnsSafety(rawUrl: string): Promise<UrlSafetyR
         };
       }
     }
-    return { ok: true };
+    const primary = records[0];
+    return {
+      ok: true,
+      resolvedIp: primary.address,
+      resolvedFamily: primary.family === 6 ? 6 : 4,
+    };
   } catch {
     return { ok: false, reason: '上游域名 DNS 解析失败' };
   }

@@ -1,6 +1,7 @@
 /* eslint-disable no-console,@typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
 import { getClientIp, UNKNOWN_IP } from '@/lib/client-ip';
 import { getConfig, invalidateConfigCache } from '@/lib/config';
 import {
@@ -162,6 +163,7 @@ export async function POST(req: NextRequest) {
 
   try {
     if (!(await checkRateLimit(req))) {
+      logSecurityAudit({ event: 'login_rate_limited', outcome: 'denied', ip: getClientIp(req) });
       return NextResponse.json({ error: '尝试登录过于频繁，请 1 分钟后再试' }, { status: 429 });
     }
 
@@ -263,6 +265,7 @@ export async function POST(req: NextRequest) {
     const isOwnerPass = Boolean(ownerPassword && timingSafeEqual(password, ownerPassword));
 
     if (isOwnerUser && isOwnerPass) {
+      logSecurityAudit({ event: 'login_success', outcome: 'success', actor: username, ip: clientIp, detail: 'owner' });
       const response = NextResponse.json({ ok: true });
       const cookieValue = await buildAuthCookieValue(username, 'admin');
       setAuthCookies(response, req, cookieValue, username, 'admin');
@@ -272,12 +275,14 @@ export async function POST(req: NextRequest) {
       return response;
     } else if (isOwnerUser) {
       await verifyPasswordDummy(password);
+      logSecurityAudit({ event: 'login_failure', outcome: 'failure', actor: username, ip: clientIp, detail: 'owner_bad_password' });
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });
     }
 
     try {
       const pass = await db.verifyUser(username, password);
       if (!pass) {
+        logSecurityAudit({ event: 'login_failure', outcome: 'failure', actor: username, ip: clientIp });
         return NextResponse.json(
           { error: '用户名或密码错误' },
           { status: 401 }
@@ -289,10 +294,12 @@ export async function POST(req: NextRequest) {
       const freshConfig = await getConfig();
       const user = freshConfig.UserConfig.Users.find((u) => u.username === username);
       if (user && user.banned) {
+        logSecurityAudit({ event: 'login_blocked_ban', outcome: 'denied', actor: username, ip: clientIp });
         return NextResponse.json({ error: '用户被封禁' }, { status: 401 });
       }
 
       const sessionRole = user && user.role === 'admin' ? 'admin' : 'user';
+      logSecurityAudit({ event: 'login_success', outcome: 'success', actor: username, ip: clientIp, detail: sessionRole });
 
       const response = NextResponse.json({ ok: true });
       const cookieValue = await buildAuthCookieValue(username, sessionRole);

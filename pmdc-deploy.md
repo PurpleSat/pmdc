@@ -1,6 +1,6 @@
-# PurpleMoon:pmdc-v7 Docker 生产部署指南
+# PurpleMoon pmdc-v11（开放注册版）Docker 生产部署指南
 
-本指南适用于在 Ubuntu 22.04/24.04 或 Debian 12 服务器上通过 **Docker Compose + Redis + Caddy（自动 HTTPS）** 安全部署 PurpleMoon `pmdc-v7`，遵循最小权限、密钥隔离、双网隔离、防 XFF 绕过与防 DNS 重绑定原则。
+本指南适用于在 Ubuntu 22.04/24.04 或 Debian 12 服务器上通过 **Docker Compose + Redis + Caddy（自动 HTTPS）** 安全部署 PurpleMoon `pmdc-v11`（开放注册加固版：nonce CSP、Redis 分布式限流、安全审计日志），遵循最小权限、密钥隔离、双网隔离、防 XFF 绕过与防 DNS 重绑定原则。
 
 ---
 
@@ -166,7 +166,7 @@ PASSWORD=$APW
 AUTH_SECRET=$(openssl rand -hex 32)
 CRON_SECRET=$(openssl rand -hex 32)
 REDIS_URL=redis://:$RPW@purplemoon-redis:6379
-NEXT_PUBLIC_ENABLE_REGISTER=false
+NEXT_PUBLIC_ENABLE_REGISTER=true
 EOF
 
 cat > .env.redis <<EOF
@@ -183,16 +183,20 @@ echo "站长密码: $APW"    # 仅显示这一次，请妥善保存到密码管�
 ```
 
 > 要点：`REDIS_URL` 中的密码与 `.env.redis` 中的 `REDIS_PASSWORD` 由同一个 `$RPW` 变量生成，确保两者严格一致，避免连接 Redis 报 `WRONGPASS`。
+>
+> ⚠️ **开放注册与邀请制的耦合（本版实测）**：`NEXT_PUBLIC_ENABLE_REGISTER=true` 只负责把「允许注册」首启默认值打开；是否强制邀请码由 `InviteConfig.RequireInviteCode` 控制，而它**未显式配置时会回退读取同一个环境变量**——即只改 `.env` 开注册会连邀请制一起打开。纯开放注册须在首次启动后到管理后台（邀请码设置）把「强制邀请码」显式关闭（或调用 `/api/admin/invite` 的 `setRequireInviteCode=false`）；想保留邀请制则显式打开，不要依赖回退。
+>
+> **内置定时任务与多副本说明**：容器启动脚本 `start.js` 仅在配置了 `CRON_SECRET` 时才启动内置每小时 `/api/cron` 定时刷新任务（未配置时自动跳过，避免无意义 401 报错）。若未来横向扩展多个应用副本，`/api/cron` 会自动使用 Redis 分布式锁（`cron:lock`）避免重复抓取，并对单用户每轮处理的记录数设上限以防尾部用户饥饿。
 
 ---
 
 ## 5. 创建 `docker-compose.yml` 和 `Caddyfile`
 
-所有密钥均通过各自的 `env_file` 注入，不在 `docker-compose.yml` 中明文拼接。`cpus` 限额请按服务器实际核数调整（1 核机填 `0.8`，多核机可相应调高）。
+所有密钥均通过各自的 `env_file` 注入，不在 `docker-compose.yml` 中明文拼接。`cpus` 限额请按服务器实际核数调整（1 核机填 `0.8`，多核机可相应调高；下方示例为 2 核机型的 `1.5`）。
 
-> 首次部署前，建议先确认 `redis:7.4-alpine` 镜像内 `redis` 用户的 `uid:gid`（通常为 `999:1000`）：
+> 首次部署前，建议先确认 `redis:7-alpine` 镜像内 `redis` 用户的 `uid:gid`（通常为 `999:1000`）：
 > ```bash
-> docker run --rm redis:7.4-alpine id redis
+> docker run --rm redis:7-alpine id redis
 > ```
 > 若输出与下方 `user: "999:1000"` 不一致，请按实际输出同步修改（第 8.5 节恢复数据时的 `chown` 也要与此一致）。
 
@@ -203,7 +207,7 @@ cd /opt/purplemoon
 cat > docker-compose.yml <<'EOF'
 services:
   purplemoon:
-    image: ghcr.io/purplesat/purplemoon:pmdc-v7
+    image: ghcr.io/purplesat/purplemoon:pmdc-v11
     container_name: purplemoon
     restart: unless-stopped
     depends_on:
@@ -228,7 +232,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,size=64m
     mem_limit: 768m
-    cpus: 0.8
+    cpus: 1.5
     pids_limit: 256
     logging:
       driver: json-file
@@ -237,7 +241,7 @@ services:
         max-file: "3"
 
   purplemoon-redis:
-    image: redis:7.4-alpine
+    image: redis:7-alpine
     container_name: purplemoon-redis
     restart: unless-stopped
     env_file:
@@ -247,7 +251,7 @@ services:
       - -c
       - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --maxmemory 400mb --maxmemory-policy noeviction
     volumes:
-      - redis-data:/data
+      - ./redis-data:/data
     networks:
       - backend
     user: "999:1000"
@@ -286,8 +290,8 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      - ./caddy-data:/data
+      - ./caddy-config:/config
     networks:
       - frontend
     read_only: true
@@ -315,15 +319,13 @@ networks:
   backend:
     internal: true
 
-volumes:
-  redis-data:
-  caddy-data:
-  caddy-config:
 EOF
 ```
 
 > 说明：
-> - **镜像标签**：`pmdc-v7` 是 2.8.13 线当前的最新构建（含加载视觉优化版）。GHCR 上**不存在** `2.8.13` 这样的标签，不要照抄版本号当标签；升级时把标签换成目标版本即可（流程见 8.3）。若使用本地构建镜像，将 `image:` 换成你的镜像名与固定版本标签。
+> - **镜像标签**：`pmdc-v11` 是开放注册加固版的构建标签。GHCR 上**不存在** `2.8.13` 这样的标签，不要照抄版本号当标签；升级时把标签换成目标版本即可（流程见 8.3）。若 GHCR 暂未上架该标签，可在构建机 `docker build` 后用 `docker save | ssh docker load` 直传目标机加载（compose 引用同一镜像名即可直接使用，无需 pull）。
+- **数据目录（bind mount）**：本版将 Redis 与 Caddy 数据改为部署目录下的本地目录挂载（`./redis-data`、`./caddy-data`、`./caddy-config`）——个别主机上 Docker 命名卷存在权限异常（目录 777 仍拒绝非 root 写入），目录挂载更可控。首次启动前须预建并授权：`mkdir -p redis-data caddy-data caddy-config && sudo chown 999:1000 redis-data && sudo chmod 755 redis-data`（Caddy 以 root 运行，其目录无需 chown）。备份/恢复（第 8.4/8.5 节）亦按目录路径操作。
+- **Redis 的 `user: "999:1000"` 不要删**：它与 `command` 的 `sh -c` 形式是配套的。实测在 `cap_drop: ALL` + `no-new-privileges` 下，若删掉 `user:`，官方 entrypoint 的降权会失败（`setpriv: setresuid failed`），或进程以无 `CAP_DAC_OVERRIDE` 的 root 身份运行、写不了属主为 999 的数据目录（`appendonlydir: Permission denied`），两种情况都会让 Redis 起不来。
 > - `purplemoon` 容器**未启用** `read_only`：应用启动脚本 `start.js` 会写入 `public/manifest.json`，根文件系统只读会导致启动失败。
 > - 若子网 `172.29.0.0/24` 与宿主机已有网段冲突（可通过 `docker network ls` / `ip route` 检查），替换为其他未占用私有网段，并同步修改第 7 节脚本中的 `SUBNET`。
 
@@ -513,12 +515,12 @@ docker compose exec purplemoon sh -c 'test -n "$TMDB_API_TOKEN" && echo 已生�
 升级 = 备份 → 修改镜像标签 → 拉取 → 重建应用容器（Redis 数据卷、三份 `.env*` 与 `Caddyfile` 保持不动）：
 
 1. **先备份**（见 8.4）。
-2. 更新 `docker-compose.yml` 中的应用镜像标签（把 `pmdc-v7` 换成目标标签）：
+2. 更新 `docker-compose.yml` 中的应用镜像标签（把 `pmdc-v11` 换成目标标签）：
 
 ```bash
 cd /opt/purplemoon
 cp docker-compose.yml "docker-compose.yml.bak-$(date +%F)"
-sed -i 's|image: ghcr.io/purplesat/purplemoon:.*|image: ghcr.io/purplesat/purplemoon:pmdc-v7|' docker-compose.yml
+sed -i 's|image: ghcr.io/purplesat/purplemoon:.*|image: ghcr.io/purplesat/purplemoon:pmdc-v11|' docker-compose.yml
 grep -n 'image:' docker-compose.yml
 ```
 
@@ -533,7 +535,14 @@ docker compose ps        # 等 purplemoon 变为 healthy
 4. **验收**：浏览器验证登录、搜索、播放与切源正常，并复跑第 6 节的 `curl` 自检。
 5. **回滚**：若验收不通过，把标签改回旧值重新执行第 3 步即可。
 
-> 🔒 **定期安全更新**：建议每月执行一次 `sudo apt-get update && sudo apt-get upgrade -y` 与 `docker compose pull purplemoon-redis caddy && docker compose up -d`。如需将基础镜像锁定到不可变摘要，可用 `docker image inspect --format '{{index .RepoDigests 0}}' redis:7.4-alpine` 获取 `redis@sha256:...`（Caddy 同理）。
+> 🔒 **定期安全更新与源码自建提醒**：
+> - 建议每月执行一次 `sudo apt-get update && sudo apt-get upgrade -y` 与 `docker compose pull purplemoon-redis caddy && docker compose up -d`。如需将基础镜像锁定到不可变摘要，可用 `docker image inspect --format '{{index .RepoDigests 0}}' redis:7-alpine` 获取 `redis@sha256:...`（Caddy 同理）。
+> - **反向代理与 CSRF 兼容**：当启用了 `TRUST_X_REAL_IP=true` / `TRUST_X_FORWARDED_FOR=true` / `TRUST_CF_CONNECTING_IP=true` 时，后端 CSRF 校验会自动兼容反向代理透传的 `X-Forwarded-Host`；应用由 `middleware.ts` 为每次页面请求下发带随机 `nonce` 的 `Content-Security-Policy`（无 `script-src 'unsafe-inline'`，且含 `frame-ancestors 'self'` 与 `form-action 'self'`），请勿在 `Caddyfile` 中重复覆盖。
+- **公网完全开放注册场景建议**：
+  1. 在管理后台开启 **Cloudflare Turnstile**（同时勾选登录与注册人机验证）防止自动化撞库与批量注册。
+  2. 在前置反向代理或 Cloudflare WAF 层为 `/api/login`、`/api/register` 与 `/api/search*` 叠加边缘限速（例如单 IP 60 req/min），与应用内 Redis 分布式限流形成双层防线。
+  3. 使用 `docker compose logs purplemoon | grep '\[AUDIT\]'`（或接入 Loki / Vector）采集结构化安全审计日志，监控高频 `login_failure`、`register_rate_limited` 与后台高危变更。
+> - **从源码重新构建镜像时**：由于 `pnpm-workspace.yaml` 调整了 `minimatch` 覆盖作用域（`"minimatch@>=7.4.0": "^11.0.10"`），请在本地联网环境先运行一次 `pnpm install` 同步更新 `pnpm-lock.yaml`，再执行 `docker build`（镜像构建期使用 `pnpm install --frozen-lockfile`）。
 
 ### 8.4 备份
 
@@ -551,7 +560,7 @@ docker compose ps        # 等 purplemoon 变为 healthy
 cd /opt/purplemoon
 mkdir -p backups && chmod 700 backups
 docker compose stop purplemoon-redis
-docker run --rm -v purplemoon_redis-data:/data:ro -v "$PWD/backups":/backup alpine \
+docker run --rm -v "$PWD/redis-data":/data:ro -v "$PWD/backups":/backup alpine \
   sh -c "umask 077 && tar czf /backup/redis-backup-$(date +%F).tgz -C /data ."
 docker compose start purplemoon-redis
 sudo chown "$(id -u):$(id -g)" "backups/redis-backup-$(date +%F).tgz"
@@ -567,7 +576,7 @@ mkdir -p backups && chmod 700 backups
 BEFORE=$(docker compose exec -T purplemoon-redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli LASTSAVE' | tr -d '\r')
 docker compose exec -T purplemoon-redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli BGSAVE'
 until [ "$(docker compose exec -T purplemoon-redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli LASTSAVE' | tr -d '\r')" != "$BEFORE" ]; do sleep 1; done
-docker run --rm -v purplemoon_redis-data:/data:ro -v "$PWD/backups":/backup alpine \
+docker run --rm -v "$PWD/redis-data":/data:ro -v "$PWD/backups":/backup alpine \
   sh -c "umask 077 && tar czf /backup/redis-rdb-$(date +%F).tgz -C /data dump.rdb"
 sudo chown "$(id -u):$(id -g)" "backups/redis-rdb-$(date +%F).tgz"
 chmod 600 "backups/redis-rdb-$(date +%F).tgz"
@@ -575,7 +584,7 @@ chmod 600 "backups/redis-rdb-$(date +%F).tgz"
 
 > 注意：方式 B 的恢复流程与方式 A 不同（不能解压后直接启动正式容器），见 8.5。
 
-> `purplemoon_redis-data` 是“Compose 项目名 + 数据卷名”（默认取部署目录名 `purplemoon`）。若目录名不同，用 `docker volume ls` 查找以 `_redis-data` 结尾的实际卷名替换。
+> 本版 Redis 数据是部署目录下的 bind mount 目录 `redis-data/`，上述命令直接打包该目录；恢复时同样解压回该目录并 `chown -R 999:1000`。
 
 把备份下载到你自己的电脑加密保存：
 
@@ -591,7 +600,7 @@ scp deploy@服务器IP:/opt/purplemoon/backups/redis-backup-*.tgz .
 ```bash
 cd /opt/purplemoon
 docker compose stop purplemoon purplemoon-redis
-docker run --rm -v purplemoon_redis-data:/data -v "$PWD/backups":/backup alpine \
+docker run --rm -v "$PWD/redis-data":/data -v "$PWD/backups":/backup alpine \
   sh -c "rm -rf /data/* && tar xzf /backup/redis-backup-日期.tgz -C /data && chown -R 999:1000 /data"
 docker compose start purplemoon-redis purplemoon
 ```
@@ -610,13 +619,13 @@ cd /opt/purplemoon
 docker compose stop purplemoon purplemoon-redis
 
 # 1) 只把 dump.rdb 放进数据卷（先不要启动正式容器）
-docker run --rm -v purplemoon_redis-data:/data -v "$PWD/backups":/backup alpine \
+docker run --rm -v "$PWD/redis-data":/data -v "$PWD/backups":/backup alpine \
   sh -c "rm -rf /data/* && tar xzf /backup/redis-rdb-日期.tgz -C /data && chown -R 999:1000 /data"
 
 # 2) 一次性转换容器：同镜像、同数据卷、同密码，临时关闭 AOF 启动，把 dump.rdb 加载进内存
 RPW=$(grep '^REDIS_PASSWORD=' .env.redis | cut -d= -f2)
-docker run -d --name pm-restore-convert -v purplemoon_redis-data:/data --user 999:1000 \
-  redis:7.4-alpine redis-server --appendonly no --requirepass "$RPW"
+docker run -d --name pm-restore-convert -v "$PWD/redis-data":/data --user 999:1000 \
+  redis:7-alpine redis-server --appendonly no --requirepass "$RPW"
 until docker exec -e REDISCLI_AUTH="$RPW" pm-restore-convert redis-cli ping 2>/dev/null | grep -q PONG; do sleep 1; done
 docker exec -e REDISCLI_AUTH="$RPW" pm-restore-convert redis-cli DBSIZE
 # 预期：键数与备份时一致（不是 0；若为 0 说明备份包有问题，不要继续）

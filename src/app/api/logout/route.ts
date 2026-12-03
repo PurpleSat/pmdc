@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { logSecurityAudit } from '@/lib/audit-log';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getClientIp } from '@/lib/client-ip';
 import { clearAuthCookies } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 
@@ -9,6 +12,8 @@ export async function POST(request: NextRequest) {
   const csrf = checkCsrf(request, { requireJsonContentType: false });
   if (!csrf.ok) return csrf.response;
 
+  const actor = getAuthInfoFromCookie(request)?.username;
+  logSecurityAudit({ event: 'logout', outcome: 'success', actor, ip: getClientIp(request) });
   const response = NextResponse.json({ ok: true });
   clearAuthCookies(response, request);
   return response;
