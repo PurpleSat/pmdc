@@ -3049,7 +3049,7 @@ function PlayPageClient() {
                   <img
                     src='/logo.png'
                     alt=''
-                    className='w-24 h-24 object-contain animate-spin-[spin_0.1s_linear_infinite] opacity-80 select-none'
+                    className='w-24 h-24 object-contain animate-spin-[spin_0.5s_linear_infinite] opacity-80 select-none'
                     onError={(e) => {
                       e.currentTarget.style.display = 'none';
                     }}
