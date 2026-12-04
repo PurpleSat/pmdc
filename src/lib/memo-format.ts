@@ -144,8 +144,7 @@ export function parseMemoFormat(input: string, depth = 0): MemoFormatNode[] {
       const end = input.indexOf('*', i + 1);
       if (end > i + 1 && input[end - 1] !== ' ') {
         const inner = input.slice(i + 1, end);
-        if (!inner.includes('
-')) {
+        if (!inner.includes('\n')) {
           flushBuf();
           nodes.push({
             type: 'italic',
