@@ -1,12 +1,13 @@
 'use client';
 
-import { 
-  ChevronUp, 
-  Clover, 
+import {
+  ChevronUp,
+  Clover,
   ExternalLink,
-  Film, 
-  Home, 
-  Search 
+  Film,
+  Home,
+  MessageSquareText,
+  Search,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -174,6 +175,11 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       icon: Film,
       label: 'TMDB',
       href: '/release-calendar',
+    },
+    {
+      icon: MessageSquareText,
+      label: 'Write Chat',
+      href: '/memo',
     },
   ];
 

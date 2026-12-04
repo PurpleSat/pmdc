@@ -2,7 +2,7 @@
 
 import { AdminConfig } from './admin.types';
 import { RedisStorage } from './redis.db';
-import { Favorite, IStorage, Memo, PlayRecord } from './types';
+import { AddMemoOptions, Favorite, IStorage, Memo, PlayRecord, UpdateMemoPatch } from './types';
 
 // 跳过片头片尾的类型定义
 export interface SkipConfig {
@@ -326,10 +326,27 @@ export class DbManager {
     return [];
   }
 
-  async addMemo(userName: string, content: string): Promise<void> {
+  async addMemo(
+    userName: string,
+    content: string,
+    options?: AddMemoOptions
+  ): Promise<Memo | null> {
     if (this.storage && typeof (this.storage as any).addMemo === 'function') {
-      await (this.storage as any).addMemo(userName, content);
+      return await (this.storage as any).addMemo(userName, content, options);
     }
+    return null;
+  }
+
+  async updateMemo(
+    userName: string,
+    memoId: number,
+    patch: UpdateMemoPatch,
+    isAdmin = false
+  ): Promise<Memo | null> {
+    if (this.storage && typeof (this.storage as any).updateMemo === 'function') {
+      return await (this.storage as any).updateMemo(userName, memoId, patch, isAdmin);
+    }
+    return null;
   }
 
   async deleteMemo(userName: string, memoId: number, isAdmin = false): Promise<boolean> {

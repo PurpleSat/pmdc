@@ -1,6 +1,6 @@
 'use client';
 
-import {Clover, Film, Home, Search } from 'lucide-react';
+import { Clover, Film, Home, MessageSquareText, Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -29,6 +29,11 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
       icon: Film,
       label: 'TMDB',
       href: '/release-calendar',
+    },
+    {
+      icon: MessageSquareText,
+      label: 'Write Chat',
+      href: '/memo',
     },
   ];
 
@@ -72,11 +77,11 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
                   }`}
                 />
                 <span
-                  className={
+                  className={`whitespace-nowrap text-[11px] ${
                     active
                       ? 'text-green-600 dark:text-green-400'
                       : 'text-gray-600 dark:text-gray-300'
-                  }
+                  }`}
                 >
                   {item.label}
                 </span>

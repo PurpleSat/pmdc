@@ -5,12 +5,18 @@ import { createClient, RedisClientType } from 'redis';
 import { AdminConfig } from './admin.types';
 import { ConfigConflictError, UserExistsError } from './config-errors';
 import {
+  dispatchMemoEvent,
+  formatMemoForViewer,
+  MEMO_PUBSUB_CHANNEL,
+  MemoBroadcastEvent,
+} from './memo-events';
+import {
   hashPassword,
   needsPasswordRehash,
   verifyPassword,
   verifyPasswordDummy,
 } from './password';
-import { Favorite, IStorage, Memo, PlayRecord, SkipConfig } from './types';
+import { AddMemoOptions, Favorite, IStorage, Memo, PlayRecord, SkipConfig, UpdateMemoPatch } from './types';
 
 // 🛡️ 逻辑修复 (LOG-07)：前后端统一搜索历史最大条数为 40 条
 const SEARCH_HISTORY_LIMIT = 40;
@@ -606,6 +612,7 @@ export class RedisStorage implements IStorage {
         const memo = safeJsonParse<Memo>(itemStr);
         if (memo && memo.username === userName) {
           await this.client.lRem(this.memosKey(), 0, itemStr);
+          await this.publishMemoEvent({ type: 'deleted', id: memo.id });
         }
       }
     }
@@ -847,19 +854,37 @@ export class RedisStorage implements IStorage {
     const rawList = await this.client.lRange(this.memosKey(), 0, -1);
     if (!rawList || rawList.length === 0) return [];
 
-    return rawList.flatMap((itemStr) => {
+    const parsed = rawList.flatMap((itemStr) => {
       const memo = safeJsonParse<Memo>(itemStr);
       if (!memo) return [];
-      return [
-        {
-          ...memo,
-          is_owner: Boolean(userName && (memo.username === userName || isAdmin)),
-        },
-      ];
+      return [formatMemoForViewer(memo, userName, isAdmin)];
     });
+
+    const pinned = parsed.filter((m) => m.pinned);
+    const regular = parsed.filter((m) => !m.pinned);
+    return [...pinned, ...regular];
   }
 
-  async addMemo(userName: string, content: string): Promise<void> {
+  private async publishMemoEvent(event: MemoBroadcastEvent): Promise<void> {
+    if (typeof (this.client as any).publish === 'function') {
+      try {
+        await (this.client as any).publish(
+          MEMO_PUBSUB_CHANNEL,
+          JSON.stringify(event)
+        );
+        return;
+      } catch (err) {
+        console.warn('发布 Memo Redis Pub/Sub 事件失败，降级为本进程扇出:', err);
+      }
+    }
+    dispatchMemoEvent(event);
+  }
+
+  async addMemo(
+    userName: string,
+    content: string,
+    options?: AddMemoOptions
+  ): Promise<Memo> {
     const trimmed = content?.trim();
     if (!trimmed || trimmed.length === 0) {
       throw new Error('留言内容不能为空');
@@ -873,16 +898,86 @@ export class RedisStorage implements IStorage {
       throw new Error('发布过于频繁，10分钟内最多只能发布 2 条留言。');
     }
 
-    const memoData = {
+    const memoData: Memo = {
       id: Date.now() * 1000 + Math.floor(Math.random() * 1000),
       username: userName,
+      role: options?.role || 'user',
       content: trimmed,
       created_at: Date.now(),
+      tag: options?.tag || 'chat',
+      pinned: false,
+      status: null,
+      reply_to: options?.reply_to ?? null,
+      reactions: {},
     };
     const jsonStr = JSON.stringify(memoData);
 
     await this.client.lPush(this.memosKey(), jsonStr);
     await this.client.lTrim(this.memosKey(), 0, MEMO_LIMIT - 1);
+    await this.publishMemoEvent({ type: 'added', memo: memoData });
+
+    return formatMemoForViewer(memoData, userName, true);
+  }
+
+  async updateMemo(
+    userName: string,
+    memoId: number,
+    patch: UpdateMemoPatch,
+    isAdmin = false
+  ): Promise<Memo | null> {
+    const wantsAdminField =
+      patch.pinned !== undefined || patch.status !== undefined;
+    if (wantsAdminField && !isAdmin) {
+      throw new Error('权限不足，仅管理员或站长可执行置顶与状态标记');
+    }
+
+    if (patch.toggleReaction) {
+      const ok = await this.checkRateLimit(`memo:react:${userName}`, 30, 60000);
+      if (!ok) {
+        throw new Error('互动操作过于频繁，请稍后再试');
+      }
+    }
+
+    const rawList = await this.client.lRange(this.memosKey(), 0, -1);
+    if (!rawList || rawList.length === 0) return null;
+
+    for (let idx = 0; idx < rawList.length; idx++) {
+      const memo = safeJsonParse<Memo>(rawList[idx]);
+      if (!memo || memo.id !== memoId) continue;
+
+      const updated: Memo = {
+        ...memo,
+        reactions: memo.reactions ? { ...memo.reactions } : {},
+      };
+
+      if (patch.pinned !== undefined) {
+        updated.pinned = Boolean(patch.pinned);
+      }
+      if (patch.status !== undefined) {
+        updated.status = patch.status;
+      }
+      if (patch.toggleReaction) {
+        const key = patch.toggleReaction;
+        const currentUsers = Array.isArray(updated.reactions?.[key])
+          ? [...(updated.reactions?.[key] || [])]
+          : [];
+        const existingIdx = currentUsers.indexOf(userName);
+        if (existingIdx >= 0) {
+          currentUsers.splice(existingIdx, 1);
+        } else if (currentUsers.length < 500) {
+          currentUsers.push(userName);
+        }
+        if (updated.reactions) {
+          updated.reactions[key] = currentUsers;
+        }
+      }
+
+      await this.client.lSet(this.memosKey(), idx, JSON.stringify(updated));
+      await this.publishMemoEvent({ type: 'updated', memo: updated });
+      return formatMemoForViewer(updated, userName, isAdmin);
+    }
+
+    return null;
   }
 
   async deleteMemo(userName: string, memoId: number, isAdmin = false): Promise<boolean> {
@@ -893,6 +988,7 @@ export class RedisStorage implements IStorage {
       const memo = safeJsonParse<Memo>(itemStr);
       if (memo && memo.id === memoId && (memo.username === userName || isAdmin)) {
         await this.client.lRem(this.memosKey(), 1, itemStr);
+        await this.publishMemoEvent({ type: 'deleted', id: memoId });
         return true;
       }
     }

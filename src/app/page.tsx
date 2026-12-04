@@ -2,8 +2,6 @@
 
 'use client';
 
-import { PenLine } from 'lucide-react';
-import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 
 // 客户端收藏与播放记录 API
@@ -112,20 +110,7 @@ function HomeClient() {
 
   return (
     <PageLayout>
-      {/* 增加 relative 以便左上角的悬浮按钮定位 */}
       <div className='px-2 sm:px-10 py-4 sm:py-8 overflow-visible relative min-h-screen'>
-        
-        {/* 留言板(Memo) 入口按钮 */}
-        <div className="absolute top-2 left-2 sm:top-4 sm:left-4 z-40">
-          <Link
-            href="/memo"
-            title="留言板"
-            className="group flex items-center justify-center p-2.5 sm:p-3 bg-white/70 dark:bg-[#1E232D]/70 backdrop-blur-md border border-gray-200 dark:border-gray-700/50 rounded-full shadow-sm hover:shadow-lg hover:border-purple-500/50 dark:hover:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/50 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0"
-          >
-            <PenLine className="w-5 h-5 text-gray-600 dark:text-gray-300 group-hover:text-purple-500 transition-colors" />
-          </Link>
-        </div>
-
         {/* 顶部 Tab 切换 */}
         <div className='mb-8 flex justify-center'>
           <CapsuleSwitch

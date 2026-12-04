@@ -7,13 +7,44 @@ export interface SkipConfig {
   outro_time: number;
 }
 
+export type MemoTag = 'chat' | 'recommend' | 'request' | 'bug';
+export type MemoStatus = 'resolved' | 'fulfilled';
+export type MemoReactionKey = 'like' | 'fire' | 'movie';
+
+export interface MemoReplyRef {
+  id: number;
+  username: string;
+  excerpt: string;
+}
+
+export interface AddMemoOptions {
+  role?: 'owner' | 'admin' | 'user';
+  tag?: MemoTag;
+  reply_to?: MemoReplyRef | null;
+}
+
+export interface UpdateMemoPatch {
+  pinned?: boolean;
+  status?: MemoStatus | null;
+  toggleReaction?: MemoReactionKey;
+}
+
 // 便利贴数据结构（全员共享模式）
 export interface Memo {
   id: number;
   user_id?: string;     // 发布者用户名/ID
   username?: string;    // 发布者显示名称（可与 user_id 相同或作为昵称）
+  role?: 'owner' | 'admin' | 'user'; // 发布者角色（服务端写入，前端展示身份徽章）
   content: string;      // Memo 内容
   created_at: number;   // 创建时间戳
+  tag?: MemoTag;        // 分类标签（闲聊 / 推剧 / 求片 / 报错）
+  pinned?: boolean;     // 管理员置顶标记
+  status?: MemoStatus | null; // 处理状态（已补源 / 已修复）
+  reply_to?: MemoReplyRef | null; // 单层引用回复摘要
+  /** 仅服务端存储用（按回应类型记录用户名），下发客户端前剥离并转换为 reaction_counts + my_reactions */
+  reactions?: Partial<Record<MemoReactionKey, string[]>>;
+  reaction_counts?: Partial<Record<MemoReactionKey, number>>;
+  my_reactions?: MemoReactionKey[];
   is_owner?: boolean;   // 当前浏览用户是否为作者或具备管理权限（前端鉴权显示删除按钮）
 }
 
@@ -103,9 +134,15 @@ export interface IStorage {
   countSkipConfigs?(userName: string): Promise<number>;
   deleteSkipConfig(userName: string, key: string): Promise<void>;
 
-  // 便利贴相关（已改为全员共享，支持站长/管理员治理违规留言）
+  // 便利贴相关（已改为全员共享，支持站长/管理员治理违规留言、置顶、状态标记与互动）
   getMemos(currentUserName?: string, isAdmin?: boolean): Promise<Memo[]>;
-  addMemo(userName: string, content: string): Promise<void>;
+  addMemo(userName: string, content: string, options?: AddMemoOptions): Promise<Memo>;
+  updateMemo?(
+    userName: string,
+    memoId: number,
+    patch: UpdateMemoPatch,
+    isAdmin?: boolean
+  ): Promise<Memo | null>;
   deleteMemo(userName: string, memoId: number, isAdmin?: boolean): Promise<boolean>;
 
   // 【新增】：全局分布式限流机制 (用于登录/注册防刷)
