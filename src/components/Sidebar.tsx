@@ -2,8 +2,8 @@
 
 import {
   ChevronUp,
+  Clock,
   Clover,
-  ExternalLink,
   Film,
   Home,
   MessageSquareText,
@@ -34,13 +34,142 @@ const SidebarContext = createContext<SidebarContextType>({
 
 export const useSidebar = () => useContext(SidebarContext);
 
-// 友情链接配置列表
-const FRIEND_LINKS = [
-  { name: '紫月·镜', url: 'https://400823.xyz' },
-  { name: 'My-Cloud', url: 'https://200805.xyz' },
-  { name: 'My-CMS', url: 'https://today.400823.xyz' },
-  { name: 'API中转代理', url: 'https://timis.dpdns.org' },
-];
+function formatServerClock(
+  ms: number,
+  timeZone?: string
+): { time: string; date: string } {
+  const options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    ...(timeZone ? { timeZone } : {}),
+  };
+
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('en-US', options).formatToParts(new Date(ms));
+  } catch {
+    parts = new Intl.DateTimeFormat('en-US', {
+      ...options,
+      timeZone: undefined,
+    }).formatToParts(new Date(ms));
+  }
+
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    map[p.type] = p.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour || '00';
+  return {
+    time: `${hour}:${map.minute || '00'}:${map.second || '00'}`,
+    date: `${map.month || '01'}-${map.day || '01'}-${map.year || '1970'}`,
+  };
+}
+
+const ServerClock = () => {
+  const offsetRef = useRef<number>(0);
+  const timeZoneRef = useRef<string | undefined>(undefined);
+  const [clock, setClock] = useState<{
+    time: string;
+    date: string;
+    tz: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const updateDisplay = () => {
+      if (!active) return;
+      const nowServerMs = Date.now() + offsetRef.current;
+      const formatted = formatServerClock(nowServerMs, timeZoneRef.current);
+      setClock({
+        ...formatted,
+        tz: timeZoneRef.current || 'Server',
+      });
+    };
+
+    const syncServerTime = async () => {
+      const startedAt = Date.now();
+      try {
+        const res = await fetch('/api/server-config', { cache: 'no-store' });
+        if (!res.ok) {
+          updateDisplay();
+          return;
+        }
+        const data = (await res.json()) as {
+          ServerTime?: number;
+          ServerTimeZone?: string;
+        };
+        const finishedAt = Date.now();
+        if (typeof data.ServerTime === 'number' && Number.isFinite(data.ServerTime)) {
+          const halfRtt = Math.round((finishedAt - startedAt) / 2);
+          offsetRef.current = data.ServerTime + halfRtt - finishedAt;
+        }
+        if (typeof data.ServerTimeZone === 'string' && data.ServerTimeZone.trim()) {
+          timeZoneRef.current = data.ServerTimeZone.trim();
+        }
+      } catch {
+        // 网络异常时平滑回退到已校准偏差或本机时间
+      } finally {
+        updateDisplay();
+      }
+    };
+
+    syncServerTime();
+    const tickTimer = setInterval(updateDisplay, 1000);
+    const resyncTimer = setInterval(syncServerTime, 10 * 60 * 1000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncServerTime();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      active = false;
+      clearInterval(tickTimer);
+      clearInterval(resyncTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  if (!clock) {
+    return (
+      <div
+        className='flex items-center gap-2 select-none opacity-0'
+        aria-hidden='true'
+      >
+        <Clock className='h-4 w-4 hidden lg:block flex-shrink-0' />
+        <div className='flex flex-col items-end justify-center leading-tight font-mono tabular-nums'>
+          <span className='text-sm font-semibold tracking-wide'>00:00:00</span>
+          <span className='text-[11px] tracking-wide'>00-00-0000</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className='flex items-center gap-2 select-none'
+      title={`服务器系统时间 (${clock.tz})`}
+    >
+      <Clock className='h-4 w-4 text-gray-400 dark:text-gray-500 hidden lg:block flex-shrink-0' />
+      <div className='flex flex-col items-end justify-center leading-tight font-mono tabular-nums'>
+        <span className='text-sm font-semibold text-gray-800 dark:text-gray-100 tracking-wide'>
+          {clock.time}
+        </span>
+        <span className='text-[11px] text-gray-500 dark:text-gray-400 tracking-wide'>
+          {clock.date}
+        </span>
+      </div>
+    </div>
+  );
+};
 
 // 2. 替换为图片+文字 Logo
 const Logo = () => {
@@ -90,10 +219,6 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     return false; // 默认展开
   });
 
-  // 友情链接菜单开关状态
-  const [showFriendLinks, setShowFriendLinks] = useState(false);
-  const friendLinksRef = useRef<HTMLDivElement>(null);
-
   useLayoutEffect(() => {
     const saved = localStorage.getItem('sidebarCollapsed');
     if (saved !== null) {
@@ -131,21 +256,6 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       setActive(fullPath);
     }
   }, [activePath, pathname, searchParams]);
-
-  // 监听点击外部关闭友情链接菜单
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (friendLinksRef.current && !friendLinksRef.current.contains(event.target as Node)) {
-        setShowFriendLinks(false);
-      }
-    };
-    if (showFriendLinks) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showFriendLinks]);
 
   const handleToggle = useCallback(() => {
     const newState = !isCollapsed;
@@ -279,41 +389,9 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
               })}
             </nav>
 
-            {/* 右侧友情链接按钮与上拉菜单 */}
-            <div className='absolute right-4 md:right-6 h-full flex items-center z-20' ref={friendLinksRef}>
-              <button
-                onClick={() => setShowFriendLinks(!showFriendLinks)}
-                className={`group flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200 gap-1.5 ${
-                  showFriendLinks 
-                    ? 'bg-green-500/10 text-green-600 dark:text-green-400' 
-                    : 'text-gray-700 hover:bg-gray-100/50 hover:text-green-600 dark:text-gray-300 dark:hover:text-green-400'
-                }`}
-              >
-                <ExternalLink className='h-4 w-4 flex-shrink-0' />
-                <span className="hidden lg:block">外链服务</span>
-              </button>
-
-              {/* 上拉悬浮菜单 (带平滑过渡动画) */}
-              <div 
-                className={`absolute bottom-[calc(100%+0.5rem)] right-0 w-44 bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200 dark:border-gray-700/80 rounded-xl shadow-[0_-10px_40px_-15px_rgba(0,0,0,0.3)] py-1.5 transition-all duration-300 origin-bottom-right ${
-                  showFriendLinks 
-                    ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto' 
-                    : 'opacity-0 scale-95 translate-y-4 pointer-events-none'
-                }`}
-              >
-                {FRIEND_LINKS.map((link, idx) => (
-                  <a
-                    key={idx}
-                    href={link.url}
-                    target="_blank"            // 安全地在新标签页打开
-                    rel="noopener noreferrer"  // 防止钓鱼攻击
-                    onClick={() => setShowFriendLinks(false)} // 点击后自动收起菜单
-                    className='block px-4 py-2.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-green-50 dark:hover:bg-gray-800/80 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap'
-                  >
-                    {link.name}
-                  </a>
-                ))}
-              </div>
+            {/* 右侧服务器系统时间与日期（上下双行，美式 MM-DD-YYYY） */}
+            <div className='absolute right-4 md:right-6 h-full flex items-center z-20'>
+              <ServerClock />
             </div>
 
           </div>

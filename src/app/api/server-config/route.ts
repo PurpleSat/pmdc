@@ -16,6 +16,8 @@ export async function GET(request: NextRequest) {
     AllowRegister: Boolean(config.UserConfig?.AllowRegister),
     RequireInviteCode: isInviteCodeRequired(config),
     Turnstile: getPublicTurnstileConfig(config),
+    ServerTime: Date.now(),
+    ServerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
   return NextResponse.json(result, {
     headers: { 'Cache-Control': 'no-store' },
