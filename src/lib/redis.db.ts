@@ -38,7 +38,7 @@ function escapeRedisPattern(str: string): string {
   return str.replace(/([*?[\]\\])/g, '\\$1');
 }
 
-// Memo留言板全站最大条数限制
+// Memo全站最大条数限制
 const MEMO_LIMIT = MEMO_DEFAULT_MAX_TOTAL;
 
 // 2.8.13：原子条件 SREM Lua 脚本——仅当对应值键确实不存在时才从索引 Set 移除成员，
@@ -611,7 +611,7 @@ export class RedisStorage implements IStorage {
       await this.batchDelKeys(skipKeys);
     }
 
-    // 清理全员共享留言中该用户发布的所有记录
+    // 清理全员共享Write Chat中该用户发布的所有记录
     const rawList = await this.client.lRange(this.memosKey(), 0, -1);
     if (rawList && rawList.length > 0) {
       for (const itemStr of rawList) {
@@ -849,7 +849,7 @@ export class RedisStorage implements IStorage {
   }
 
   // =========================================================================
-  // 全员共享留言 (Memos)
+  // 全员共享Write Chat (Memos)
   // =========================================================================
 
   private memosKey() {
@@ -887,7 +887,7 @@ export class RedisStorage implements IStorage {
   }
 
   /**
-   * 按上限裁剪留言列表，优先保护置顶（pinned）留言不被新留言挤掉，并对被裁剪的留言广播 deleted 事件。
+   * 按上限裁剪Write Chat列表，优先保护置顶（pinned）Write Chat不被新Write Chat挤掉，并对被裁剪的Write Chat广播 deleted 事件。
    */
   async trimMemos(maxMemos: number): Promise<number> {
     const safeLimit = Math.min(
@@ -897,7 +897,7 @@ export class RedisStorage implements IStorage {
     const rawList = await this.client.lRange(this.memosKey(), 0, -1);
     if (!rawList || rawList.length <= safeLimit) return 0;
 
-    // 找出所有置顶留言索引，其余按最新优先保留，直至总条数不超过 safeLimit
+    // 找出所有置顶Write Chat索引，其余按最新优先保留，直至总条数不超过 safeLimit
     const parsed = rawList.map((raw) => ({ raw, memo: safeJsonParse<Memo>(raw) }));
     const keepIndices = new Set<number>();
 
@@ -938,10 +938,10 @@ export class RedisStorage implements IStorage {
   ): Promise<Memo> {
     const trimmed = content?.trim();
     if (!trimmed || trimmed.length === 0) {
-      throw new Error('留言内容不能为空');
+      throw new Error('Write Chat内容不能为空');
     }
     if (trimmed.length > MEMO_MAX_CONTENT_LENGTH) {
-      throw new Error(`留言内容不能超过 ${MEMO_MAX_CONTENT_LENGTH} 个字符`);
+      throw new Error(`Write Chat内容不能超过 ${MEMO_MAX_CONTENT_LENGTH} 个字符`);
     }
 
     const rateLimit = options?.rateLimit ?? {
@@ -959,7 +959,7 @@ export class RedisStorage implements IStorage {
       );
       if (!isAllowed) {
         throw new Error(
-          `发布过于频繁，${rateLimit.windowMinutes} 分钟内最多只能发布 ${rateLimit.count} 条留言。`
+          `发布过于频繁，${rateLimit.windowMinutes} 分钟内最多只能发布 ${rateLimit.count} 条Write Chat。`
         );
       }
     }
@@ -1004,16 +1004,60 @@ export class RedisStorage implements IStorage {
       }
     }
 
-    const rawList = await this.client.lRange(this.memosKey(), 0, -1);
-    if (!rawList || rawList.length === 0) return null;
+    // 原子 CAS 写回 Lua 脚本：
+    // 1. 优先校验原下标是否仍为读取时的精确旧 JSON；
+    // 2. 若并发 lPush/lRem 引起下标漂移，则在 Lua 内原子重新定位精确旧 JSON；
+    // 3. 仅当精确旧值仍存在时执行 LSET，彻底杜绝并发覆盖丢失互动或下标错位串改他人Write Chat。
+    const casUpdateLua = `
+      local key = KEYS[1]
+      local expectedIdx = tonumber(ARGV[1])
+      local expectedOld = ARGV[2]
+      local newVal = ARGV[3]
 
-    for (let idx = 0; idx < rawList.length; idx++) {
-      const memo = safeJsonParse<Memo>(rawList[idx]);
-      if (!memo || memo.id !== memoId) continue;
+      if redis.call('LINDEX', key, expectedIdx) == expectedOld then
+        redis.call('LSET', key, expectedIdx, newVal)
+        return 1
+      end
+
+      local items = redis.call('LRANGE', key, 0, -1)
+      for i = 1, #items do
+        if items[i] == expectedOld then
+          redis.call('LSET', key, i - 1, newVal)
+          return 1
+        end
+      end
+
+      return 0
+    `;
+
+    const MAX_CAS_RETRIES = 12;
+    const key = this.memosKey();
+
+    for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+      const rawList = await this.client.lRange(key, 0, -1);
+      if (!rawList || rawList.length === 0) return null;
+
+      let targetIdx = -1;
+      let targetRaw = '';
+      let targetMemo: Memo | null = null;
+
+      for (let idx = 0; idx < rawList.length; idx++) {
+        const memo = safeJsonParse<Memo>(rawList[idx]);
+        if (memo && memo.id === memoId) {
+          targetIdx = idx;
+          targetRaw = rawList[idx];
+          targetMemo = memo;
+          break;
+        }
+      }
+
+      if (targetIdx < 0 || !targetMemo) {
+        return null;
+      }
 
       const updated: Memo = {
-        ...memo,
-        reactions: memo.reactions ? { ...memo.reactions } : {},
+        ...targetMemo,
+        reactions: targetMemo.reactions ? { ...targetMemo.reactions } : {},
       };
 
       if (patch.pinned !== undefined) {
@@ -1023,9 +1067,9 @@ export class RedisStorage implements IStorage {
         updated.status = patch.status;
       }
       if (patch.toggleReaction) {
-        const key = patch.toggleReaction;
-        const currentUsers = Array.isArray(updated.reactions?.[key])
-          ? [...(updated.reactions?.[key] || [])]
+        const reactionKey = patch.toggleReaction;
+        const currentUsers = Array.isArray(updated.reactions?.[reactionKey])
+          ? [...(updated.reactions?.[reactionKey] || [])]
           : [];
         const existingIdx = currentUsers.indexOf(userName);
         if (existingIdx >= 0) {
@@ -1034,30 +1078,66 @@ export class RedisStorage implements IStorage {
           currentUsers.push(userName);
         }
         if (updated.reactions) {
-          updated.reactions[key] = currentUsers;
+          updated.reactions[reactionKey] = currentUsers;
         }
       }
 
-      await this.client.lSet(this.memosKey(), idx, JSON.stringify(updated));
-      await this.publishMemoEvent({ type: 'updated', memo: updated });
-      return formatMemoForViewer(updated, userName, isAdmin);
+      const nextRaw = JSON.stringify(updated);
+      const casResult = await this.client.eval(casUpdateLua, {
+        keys: [key],
+        arguments: [targetIdx.toString(), targetRaw, nextRaw],
+      });
+
+      if (Number(casResult) === 1) {
+        await this.publishMemoEvent({ type: 'updated', memo: updated });
+        return formatMemoForViewer(updated, userName, isAdmin);
+      }
+
+      // 发生并发写冲突（同条Write Chat被他人同时点赞/修改），短暂抖动退避后重读合并重试
+      await new Promise((resolve) =>
+        setTimeout(resolve, 4 + Math.floor(Math.random() * 12))
+      );
     }
 
-    return null;
+    throw new Error('当前互动并发较高，请稍后重试');
   }
 
   async deleteMemo(userName: string, memoId: number, isAdmin = false): Promise<boolean> {
-    const rawList = await this.client.lRange(this.memosKey(), 0, -1);
-    if (!rawList || rawList.length === 0) return false;
+    const key = this.memosKey();
+    const MAX_DELETE_RETRIES = 6;
 
-    for (const itemStr of rawList) {
-      const memo = safeJsonParse<Memo>(itemStr);
-      if (memo && memo.id === memoId && (memo.username === userName || isAdmin)) {
-        await this.client.lRem(this.memosKey(), 1, itemStr);
+    for (let attempt = 0; attempt < MAX_DELETE_RETRIES; attempt++) {
+      const rawList = await this.client.lRange(key, 0, -1);
+      if (!rawList || rawList.length === 0) return false;
+
+      let matchedRaw: string | null = null;
+      let foundTarget = false;
+
+      for (const itemStr of rawList) {
+        const memo = safeJsonParse<Memo>(itemStr);
+        if (memo && memo.id === memoId) {
+          foundTarget = true;
+          if (memo.username === userName || isAdmin) {
+            matchedRaw = itemStr;
+          }
+          break;
+        }
+      }
+
+      if (!foundTarget || !matchedRaw) return false;
+
+      const removed = await this.client.lRem(key, 1, matchedRaw);
+      if (Number(removed) > 0) {
         await this.publishMemoEvent({ type: 'deleted', id: memoId });
         return true;
       }
+
+      // 并发点赞改写了 JSON 导致 lRem 返回 0，重新读取最新快照后重试删除
+      await new Promise((resolve) =>
+        setTimeout(resolve, 4 + Math.floor(Math.random() * 8))
+      );
     }
+
     return false;
   }
 
