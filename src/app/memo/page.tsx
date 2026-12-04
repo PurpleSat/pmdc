@@ -58,19 +58,19 @@ const TAG_META: Record<
       'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900',
   },
   recommend: {
-    label: '推剧',
+    label: '长文',
     pillClass:
       'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
     activeClass: 'bg-emerald-600 text-white',
   },
   request: {
-    label: '求片',
+    label: '精选',
     pillClass:
       'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
     activeClass: 'bg-violet-600 text-white',
   },
   bug: {
-    label: '报错',
+    label: '公告',
     pillClass:
       'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
     activeClass: 'bg-amber-600 text-white',
@@ -664,11 +664,11 @@ function MemoPageClient() {
     [memos, readingMemoId]
   );
 
-  // 若全屏阅读中的留言被 SSE 删除，自动关闭弹窗并提示
+  // 若全屏阅读中的Write Chat被 SSE 删除，自动关闭弹窗并提示
   useEffect(() => {
     if (readingMemoId !== null && !loading && !readingMemo) {
       setReadingMemoId(null);
-      showToast('该留言已被删除');
+      showToast('该Write Chat已被删除');
     }
   }, [readingMemoId, readingMemo, loading, showToast]);
 
@@ -731,7 +731,7 @@ function MemoPageClient() {
         } else {
           fetchMemos();
         }
-        showToast('留言已发布');
+        showToast('Write Chat已发布');
       } else {
         setErrorMessage(data.error || '添加失败，请稍后再试');
       }
@@ -765,7 +765,7 @@ function MemoPageClient() {
           sortMemos(prev.map((m) => (m.id === updated.id ? updated : m)))
         );
         if (patch.pinned !== undefined) {
-          showToast(patch.pinned ? '已置顶留言' : '已取消置顶');
+          showToast(patch.pinned ? '已置顶Write Chat' : '已取消置顶');
         } else if (patch.status !== undefined) {
           showToast(
             patch.status === 'fulfilled'
@@ -803,7 +803,7 @@ function MemoPageClient() {
 
       if (res.ok) {
         setMemos((prev) => prev.filter((m) => m.id !== id));
-        showToast('留言已删除');
+        showToast('Write Chat已删除');
       } else {
         const data = await res.json().catch(() => ({}));
         showToast(data.error || '删除失败', 'error');
@@ -857,7 +857,7 @@ function MemoPageClient() {
           </div>
         )}
 
-        {/* 向下翻阅时的新留言悬浮提醒胶囊 */}
+        {/* 向下翻阅时的新Write Chat悬浮提醒胶囊 */}
         {pendingNewCount > 0 && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40">
             <button
@@ -865,7 +865,7 @@ function MemoPageClient() {
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-xs font-medium shadow-lg transition-transform hover:scale-105 cursor-pointer"
             >
               <ArrowUp size={14} />
-              收到 {pendingNewCount} 条新留言 · 点击查看
+              收到 {pendingNewCount} 条新Write Chat · 点击查看
             </button>
           </div>
         )}
@@ -1052,12 +1052,12 @@ function MemoPageClient() {
                 {visibleLength === 0 && (
                   <div className="pointer-events-none absolute inset-0 py-2 px-1 text-base text-gray-400 dark:text-gray-500 truncate select-none">
                     {selectedTag === 'request'
-                      ? '写下想看的片名 / 年份，站长看到后会补源...'
+                      ? '精选分享...'
                       : selectedTag === 'bug'
-                        ? '描述问题影片或线路，方便站长快速定位...'
+                        ? '发布公告...'
                         : selectedTag === 'recommend'
-                          ? '推荐一部好剧，粘贴本站 /play 链接可生成影片卡片...'
-                          : '想说点儿啥？留个言...'}
+                          ? '写条长文...'
+                          : 'Write Chat...'}
                   </div>
                 )}
                 <div
@@ -1066,7 +1066,7 @@ function MemoPageClient() {
                   suppressContentEditableWarning
                   role="textbox"
                   aria-multiline="true"
-                  aria-label="留言输入框"
+                  aria-label="Write Chat输入框"
                   onInput={() => {
                     syncEditorContent();
                     if (errorMessage) setErrorMessage(null);
@@ -1204,7 +1204,7 @@ function MemoPageClient() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="筛选留言或用户名..."
+              placeholder="筛选Write Chat或用户名..."
               className="w-full pl-8 pr-7 py-1.5 text-xs rounded-full bg-gray-100/90 dark:bg-[#1E232D] border border-transparent focus:border-violet-400 dark:focus:border-violet-500 text-gray-800 dark:text-gray-200 placeholder-gray-400 outline-none transition-colors"
             />
             {searchQuery && (
@@ -1234,7 +1234,7 @@ function MemoPageClient() {
             <div className="text-center py-20">
               <span className="text-5xl mb-3 block opacity-30 grayscale filter">📝</span>
               <p className="text-gray-500 dark:text-gray-400 text-base font-medium">
-                {memos.length === 0 ? '给紫月留言' : '当前筛选条件下暂无留言'}
+                {memos.length === 0 ? 'Write Chat' : '当前筛选条件下暂无Write Chat'}
               </p>
             </div>
           ) : (
@@ -1346,7 +1346,7 @@ function MemoPageClient() {
                             onClick={() =>
                               handlePatchMemo(memo.id, { pinned: !memo.pinned })
                             }
-                            title={memo.pinned ? '取消置顶' : '置顶留言'}
+                            title={memo.pinned ? '取消置顶' : '置顶Write Chat'}
                             className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
                               memo.pinned
                                 ? 'text-violet-600 bg-violet-50 dark:bg-violet-950/50 dark:text-violet-300'
@@ -1501,7 +1501,7 @@ function MemoPageClient() {
                             editorRef.current?.focus();
                           }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-gray-400 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/40 dark:hover:text-violet-300 transition-colors cursor-pointer"
-                          title="回复这条留言"
+                          title="回复这条Write Chat"
                         >
                           <Reply size={14} />
                           <span className="hidden sm:inline">回复</span>
@@ -1536,7 +1536,7 @@ function MemoPageClient() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="全屏阅读留言"
+            aria-label="全屏阅读Write Chat"
             className="fixed inset-0 z-[700] bg-white/95 dark:bg-[#0F111A]/95 backdrop-blur-xl flex flex-col"
           >
             {/* 顶部栏：作者信息 + 右上角退出按钮 */}
