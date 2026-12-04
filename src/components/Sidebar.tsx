@@ -174,7 +174,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     {
       icon: Film,
       label: 'TMDB',
-      href: '/release-calendar',
+      href: '/tmdb-release',
     },
     {
       icon: MessageSquareText,

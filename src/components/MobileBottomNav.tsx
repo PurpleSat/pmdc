@@ -28,7 +28,7 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
     {
       icon: Film,
       label: 'TMDB',
-      href: '/release-calendar',
+      href: '/tmdb-release',
     },
     {
       icon: MessageSquareText,

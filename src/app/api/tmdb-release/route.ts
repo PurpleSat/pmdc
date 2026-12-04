@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
   }
 
   const ip = getClientIp(req);
-  if (!(await checkDistributedRateLimit(ip, 30, 60000, 'release-calendar'))) {
+  if (!(await checkDistributedRateLimit(ip, 30, 60000, 'tmdb-release'))) {
     return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 });
   }
 

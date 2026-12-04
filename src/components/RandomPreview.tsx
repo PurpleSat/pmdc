@@ -20,7 +20,7 @@ setIsRefreshing(true);
 if (previewItems.length === 0) setIsPreviewLoading(true);
 
 try {
-const res = await fetch('/api/release-calendar');
+const res = await fetch('/api/tmdb-release');
 if (!res.ok) throw new Error('接口状态异常');
 const data = await res.json();
 
