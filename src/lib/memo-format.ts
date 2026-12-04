@@ -177,3 +177,128 @@ function collectPlainText(nodes: MemoFormatNode[]): string {
 export function stripMemoFormatting(input: string): string {
   return collectPlainText(parseMemoFormat(input));
 }
+
+export interface EditorNodeLike {
+  nodeType: number;
+  nodeName: string;
+  nodeValue?: string | null;
+  childNodes?: ArrayLike<EditorNodeLike>;
+  getAttribute?: (name: string) => string | null;
+  style?: {
+    fontWeight?: string;
+    fontStyle?: string;
+    textDecoration?: string;
+    textDecorationLine?: string;
+  };
+}
+
+function wrapPerLine(text: string, prefix: string, suffix: string): string {
+  if (!text) return '';
+  if (!text.includes('\n')) return `${prefix}${text}${suffix}`;
+  return text
+    .split('\n')
+    .map((line) => (line ? `${prefix}${line}${suffix}` : ''))
+    .join('\n');
+}
+
+function serializeChildList(nodes: ArrayLike<EditorNodeLike>): string {
+  let out = '';
+  const len = nodes.length;
+  for (let i = 0; i < len; i++) {
+    const child = nodes[i];
+    const tag = child.nodeName.toUpperCase();
+    const isBlock = tag === 'DIV' || tag === 'P';
+
+    if (isBlock && out.length > 0 && !out.endsWith('\n')) {
+      out += '\n';
+    }
+
+    const piece = serializeNode(child);
+    out += piece;
+
+    if (isBlock && i < len - 1 && !out.endsWith('\n')) {
+      out += '\n';
+    }
+  }
+  return out;
+}
+
+function serializeNode(node: EditorNodeLike): string {
+  // TEXT_NODE
+  if (node.nodeType === 3) {
+    return (node.nodeValue || '').replace(/\u200B/g, '');
+  }
+  // ELEMENT_NODE
+  if (node.nodeType !== 1) {
+    return '';
+  }
+
+  const tag = node.nodeName.toUpperCase();
+  if (tag === 'BR') {
+    return '\n';
+  }
+
+  const children = node.childNodes;
+  if (!children || children.length === 0) {
+    return '';
+  }
+
+  // 浏览器在空行 <div><br></div> 中只放一个 BR，避免产生多余双换行
+  if (
+    (tag === 'DIV' || tag === 'P') &&
+    children.length === 1 &&
+    children[0].nodeName.toUpperCase() === 'BR'
+  ) {
+    return '\n';
+  }
+
+  let inner = serializeChildList(children);
+  if (!inner) return '';
+
+  const style = node.style;
+  const weight = style?.fontWeight || '';
+  const deco = `${style?.textDecoration || ''} ${style?.textDecorationLine || ''}`;
+
+  const isBold =
+    tag === 'STRONG' ||
+    tag === 'B' ||
+    weight === 'bold' ||
+    weight === '700' ||
+    weight === '600';
+  const isItalic =
+    tag === 'EM' || tag === 'I' || style?.fontStyle === 'italic';
+  const isUnderline = tag === 'U' || deco.includes('underline');
+  const isStrike =
+    tag === 'S' ||
+    tag === 'STRIKE' ||
+    tag === 'DEL' ||
+    deco.includes('line-through');
+
+  const rawSize = node.getAttribute?.('data-memo-size') as MemoFontSize | null;
+  const rawColor = node.getAttribute?.('data-memo-color') as MemoFontColor | null;
+
+  if (isBold) inner = wrapPerLine(inner, '**', '**');
+  if (isItalic) inner = wrapPerLine(inner, '*', '*');
+  if (isUnderline) inner = wrapPerLine(inner, '__', '__');
+  if (isStrike) inner = wrapPerLine(inner, '~~', '~~');
+  if (rawSize && rawSize !== 'base' && VALID_SIZES.has(rawSize)) {
+    inner = `[size=${rawSize}]${inner}[/size]`;
+  }
+  if (rawColor && rawColor !== 'default' && VALID_COLORS.has(rawColor)) {
+    inner = `[color=${rawColor}]${inner}[/color]`;
+  }
+
+  return inner;
+}
+
+/**
+ * 将 contentEditable 富文本编辑区的 DOM 树无损序列化为安全纯文本轻标记，
+ * 供 POST /api/memos 提交；不输出任何 HTML 标签，彻底免疫 XSS。
+ */
+export function serializeEditorDomToMemo(root: EditorNodeLike): string {
+  if (!root || !root.childNodes) return '';
+  return serializeChildList(root.childNodes)
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n+$/, '');
+}

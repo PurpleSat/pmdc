@@ -9,7 +9,7 @@ import {
   resetMemoEventHubForTests,
   subscribeMemoEvents,
 } from '../memo-events';
-import { parseMemoFormat, stripMemoFormatting } from '../memo-format';
+import { parseMemoFormat, serializeEditorDomToMemo, stripMemoFormatting } from '../memo-format';
 
 (globalThis as any).TextEncoder ??= TextEncoder;
 (globalThis as any).TextDecoder ??= TextDecoder;
@@ -116,5 +116,43 @@ describe('Memo 实时推送事件中心（SSE + Redis Pub/Sub）与脱敏格式�
     expect(
       stripMemoFormatting('**三体** [color=purple][size=xl]好看[/size][/color]')
     ).toBe('三体 好看');
+  });
+
+  test('serializeEditorDomToMemo 将所见即所得 DOM 无损序列化回安全轻标记并忽略未知属性', () => {
+    const fakeRoot = {
+      nodeType: 1,
+      nodeName: 'DIV',
+      childNodes: [
+        {
+          nodeType: 1,
+          nodeName: 'STRONG',
+          childNodes: [{ nodeType: 3, nodeName: '#text', nodeValue: '粗体' }],
+        },
+        { nodeType: 3, nodeName: '#text', nodeValue: ' ' },
+        {
+          nodeType: 1,
+          nodeName: 'SPAN',
+          getAttribute: (k: string) =>
+            k === 'data-memo-color' ? 'red' : k === 'data-memo-size' ? 'lg' : null,
+          childNodes: [
+            { nodeType: 3, nodeName: '#text', nodeValue: '\u200B大红字' },
+          ],
+        },
+        {
+          nodeType: 1,
+          nodeName: 'DIV',
+          childNodes: [
+            {
+              nodeType: 1,
+              nodeName: 'U',
+              childNodes: [{ nodeType: 3, nodeName: '#text', nodeValue: '第二行下划线' }],
+            },
+          ],
+        },
+      ],
+    };
+    const serialized = serializeEditorDomToMemo(fakeRoot);
+    expect(serialized).toBe('**粗体** [color=red][size=lg]大红字[/size][/color]\n__第二行下划线__');
+    expect(stripMemoFormatting(serialized)).toBe('粗体 大红字\n第二行下划线');
   });
 });

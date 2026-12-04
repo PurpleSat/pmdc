@@ -10,12 +10,10 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Eye,
   Film,
   Italic,
   Maximize2,
   Palette,
-  Pencil,
   Pin,
   Reply,
   Search,
@@ -41,6 +39,7 @@ import {
   MemoFontSize,
   MemoFormatNode,
   parseMemoFormat,
+  serializeEditorDomToMemo,
   stripMemoFormatting,
 } from '@/lib/memo-format';
 import { Memo, MemoReactionKey, MemoStatus, MemoTag } from '@/lib/types';
@@ -59,19 +58,19 @@ const TAG_META: Record<
       'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900',
   },
   recommend: {
-    label: '长文',
+    label: '推剧',
     pillClass:
       'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
     activeClass: 'bg-emerald-600 text-white',
   },
   request: {
-    label: '精选',
+    label: '求片',
     pillClass:
       'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
     activeClass: 'bg-violet-600 text-white',
   },
   bug: {
-    label: '公告',
+    label: '报错',
     pillClass:
       'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
     activeClass: 'bg-amber-600 text-white',
@@ -83,7 +82,7 @@ const TAG_ORDER: MemoTag[] = ['chat', 'recommend', 'request', 'bug'];
 const REACTION_LIST: Array<{ key: MemoReactionKey; emoji: string; label: string }> = [
   { key: 'like', emoji: '👍', label: '赞同' },
   { key: 'fire', emoji: '🔥', label: '热门' },
-  { key: 'movie', emoji: '😍', label: '想看' },
+  { key: 'movie', emoji: '🎬', label: '想看' },
 ];
 
 const AVATAR_PALETTES = [
@@ -288,11 +287,17 @@ function MemoPageClient() {
   const [memos, setMemos] = useState<Memo[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [inputValue, setInputValue] = useState('');
+  const [visibleLength, setVisibleLength] = useState(0);
   const [selectedTag, setSelectedTag] = useState<MemoTag>('chat');
+  const [activeMarks, setActiveMarks] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+  });
   const [activeFontSize, setActiveFontSize] = useState<MemoFontSize>('base');
   const [activeFontColor, setActiveFontColor] =
     useState<MemoFontColor>('default');
-  const [showPreview, setShowPreview] = useState(false);
   const [readingMemoId, setReadingMemoId] = useState<number | null>(null);
   const [replyTarget, setReplyTarget] = useState<Memo | null>(null);
   const [filterTag, setFilterTag] = useState<MemoTag | 'all'>('all');
@@ -315,7 +320,7 @@ function MemoPageClient() {
     tone: 'info' | 'error';
   } | null>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -452,14 +457,56 @@ function MemoPageClient() {
     };
   }, [fetchMemos]);
 
-  // 根据内容自动调整 textarea 高度
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (textarea) {
-      textarea.style.height = 'auto';
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
+  /** 同步 contentEditable DOM 到序列化文本与可见字数 */
+  const syncEditorContent = useCallback(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    const serialized = serializeEditorDomToMemo(el);
+    const plain = (el.innerText || '').replace(/\u200B/g, '').replace(/\n$/, '');
+    setInputValue(serialized);
+    setVisibleLength(plain.length);
+  }, []);
+
+  /** 实时检测当前光标/选区的激活样式（高亮工具栏按钮） */
+  const syncActiveToolbarState = useCallback(() => {
+    const el = editorRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) return;
+
+    try {
+      setActiveMarks({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline'),
+        strike: document.queryCommandState('strikeThrough'),
+      });
+    } catch {
+      // 忽略部分浏览器不支持的查询
     }
-  }, [inputValue]);
+
+    let cur: Node | null = sel.anchorNode;
+    let foundSize: MemoFontSize = 'base';
+    let foundColor: MemoFontColor = 'default';
+    while (cur && cur !== el) {
+      if (cur.nodeType === 1) {
+        const elem = cur as HTMLElement;
+        const s = elem.getAttribute('data-memo-size') as MemoFontSize | null;
+        if (s && foundSize === 'base') foundSize = s;
+        const c = elem.getAttribute('data-memo-color') as MemoFontColor | null;
+        if (c && foundColor === 'default') foundColor = c;
+      }
+      cur = cur.parentNode;
+    }
+    setActiveFontSize(foundSize);
+    setActiveFontColor(foundColor);
+  }, []);
+
+  useEffect(() => {
+    document.addEventListener('selectionchange', syncActiveToolbarState);
+    return () =>
+      document.removeEventListener('selectionchange', syncActiveToolbarState);
+  }, [syncActiveToolbarState]);
 
   const remainingQuota = useMemo(() => {
     const cutoff = nowMs - 10 * 60 * 1000;
@@ -481,86 +528,132 @@ function MemoPageClient() {
     });
   }, [memos, filterTag, searchQuery]);
 
-  /** 在光标/选区处包裹安全轻标记语法，支持快捷编辑 */
-  const applyWrapFormat = useCallback(
-    (prefix: string, suffix: string, placeholder: string) => {
-      setShowPreview(false);
-      const el = textareaRef.current;
-      const start = el?.selectionStart ?? inputValue.length;
-      const end = el?.selectionEnd ?? inputValue.length;
-      const selected = inputValue.slice(start, end);
-      const inner = selected || placeholder;
-      const next =
-        inputValue.slice(0, start) +
-        prefix +
-        inner +
-        suffix +
-        inputValue.slice(end);
-      setInputValue(next);
-      if (errorMessage) setErrorMessage(null);
+  /** 确保光标位于编辑区内部；若当前未聚焦则将光标移至末尾 */
+  const ensureSelectionInEditor = useCallback((): Range | null => {
+    const el = editorRef.current;
+    if (!el || typeof window === 'undefined') return null;
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return null;
+    if (sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      return sel.getRangeAt(0);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return range;
+  }, []);
 
-      requestAnimationFrame(() => {
-        const ta = textareaRef.current;
-        if (!ta) return;
-        ta.focus();
-        const selStart = start + prefix.length;
-        const selEnd = selStart + inner.length;
-        ta.setSelectionRange(selStart, selEnd);
-      });
+  /** 对选区直接切换原生所见即所得样式（加粗 / 倾斜 / 下划线 / 删除线） */
+  const execBasicFormat = useCallback(
+    (command: 'bold' | 'italic' | 'underline' | 'strikeThrough') => {
+      ensureSelectionInEditor();
+      document.execCommand(command, false);
+      if (errorMessage) setErrorMessage(null);
+      syncEditorContent();
+      syncActiveToolbarState();
     },
-    [inputValue, errorMessage]
+    [ensureSelectionInEditor, errorMessage, syncEditorContent, syncActiveToolbarState]
+  );
+
+  /** 对选区或光标位置直接应用字号 / 颜色 Span，输入框内即时渲染真实效果 */
+  const applyInlineStyleSpan = useCallback(
+    (
+      attrName: 'data-memo-size' | 'data-memo-color',
+      attrValue: string,
+      className: string,
+      isReset: boolean
+    ) => {
+      const range = ensureSelectionInEditor();
+      const sel = window.getSelection();
+      if (!range || !sel) return;
+
+      const unwrapSameAttr = (container: DocumentFragment) => {
+        const nested = Array.from(container.querySelectorAll(`[${attrName}]`));
+        for (const node of nested) {
+          const parent = node.parentNode;
+          if (!parent) continue;
+          while (node.firstChild) {
+            parent.insertBefore(node.firstChild, node);
+          }
+          parent.removeChild(node);
+        }
+      };
+
+      if (!range.collapsed) {
+        const frag = range.extractContents();
+        unwrapSameAttr(frag);
+
+        if (isReset) {
+          const firstChild = frag.firstChild;
+          const lastChild = frag.lastChild;
+          range.insertNode(frag);
+          if (firstChild && lastChild) {
+            const nextRange = document.createRange();
+            nextRange.setStartBefore(firstChild);
+            nextRange.setEndAfter(lastChild);
+            sel.removeAllRanges();
+            sel.addRange(nextRange);
+          }
+        } else {
+          const span = document.createElement('span');
+          span.setAttribute(attrName, attrValue);
+          span.className = className;
+          span.appendChild(frag);
+          range.insertNode(span);
+          const nextRange = document.createRange();
+          nextRange.selectNodeContents(span);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+      } else if (!isReset) {
+        // 未选中文字时在光标处插入带零宽字符的样式容器，接下来键入的文字即时生效
+        const span = document.createElement('span');
+        span.setAttribute(attrName, attrValue);
+        span.className = className;
+        const zwsp = document.createTextNode('\u200B');
+        span.appendChild(zwsp);
+        range.insertNode(span);
+        const nextRange = document.createRange();
+        nextRange.setStart(zwsp, 1);
+        nextRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nextRange);
+      }
+
+      if (errorMessage) setErrorMessage(null);
+      syncEditorContent();
+      syncActiveToolbarState();
+    },
+    [ensureSelectionInEditor, errorMessage, syncEditorContent, syncActiveToolbarState]
   );
 
   const applyFontSize = useCallback(
     (size: MemoFontSize) => {
       setActiveFontSize(size);
-      if (size === 'base') {
-        const el = textareaRef.current;
-        if (el) {
-          const start = el.selectionStart ?? 0;
-          const end = el.selectionEnd ?? 0;
-          const selected = inputValue.slice(start, end);
-          const stripped = selected.replace(
-            /\[size=(?:sm|base|lg|xl)\]([\s\S]*?)\[\/size\]/g,
-            '$1'
-          );
-          if (selected && stripped !== selected) {
-            setInputValue(
-              inputValue.slice(0, start) + stripped + inputValue.slice(end)
-            );
-          }
-        }
-        return;
-      }
-      applyWrapFormat(`[size=${size}]`, '[/size]', '调整字号文字');
+      applyInlineStyleSpan(
+        'data-memo-size',
+        size,
+        FONT_SIZE_CLASS[size],
+        size === 'base'
+      );
     },
-    [applyWrapFormat, inputValue]
+    [applyInlineStyleSpan]
   );
 
   const applyFontColor = useCallback(
     (color: MemoFontColor) => {
       setActiveFontColor(color);
-      if (color === 'default') {
-        const el = textareaRef.current;
-        if (el) {
-          const start = el.selectionStart ?? 0;
-          const end = el.selectionEnd ?? 0;
-          const selected = inputValue.slice(start, end);
-          const stripped = selected.replace(
-            /\[color=(?:default|red|amber|green|blue|purple|pink|gray)\]([\s\S]*?)\[\/color\]/g,
-            '$1'
-          );
-          if (selected && stripped !== selected) {
-            setInputValue(
-              inputValue.slice(0, start) + stripped + inputValue.slice(end)
-            );
-          }
-        }
-        return;
-      }
-      applyWrapFormat(`[color=${color}]`, '[/color]', '彩色文字');
+      applyInlineStyleSpan(
+        'data-memo-color',
+        color,
+        FONT_COLOR_CLASS[color],
+        color === 'default'
+      );
     },
-    [applyWrapFormat, inputValue]
+    [applyInlineStyleSpan]
   );
 
   const readingMemo = useMemo(
@@ -618,9 +711,13 @@ function MemoPageClient() {
       const data = await res.json();
 
       if (res.ok) {
+        if (editorRef.current) {
+          editorRef.current.textContent = '';
+        }
         setInputValue('');
+        setVisibleLength(0);
         setReplyTarget(null);
-        setShowPreview(false);
+        setActiveMarks({ bold: false, italic: false, underline: false, strike: false });
         setActiveFontSize('base');
         setActiveFontColor('default');
         setRecentPostTimes((prev) => [...prev, Date.now()].slice(-4));
@@ -844,153 +941,164 @@ function MemoPageClient() {
               </div>
             )}
 
-            {/* 文字格式化工具栏（加粗 / 倾斜 / 下划线 / 删除线 / 字号 / 预览） */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-gray-100/80 dark:border-gray-800/60">
-              <div className="flex items-center gap-1 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => applyWrapFormat('**', '**', '加粗文字')}
-                  title="加粗 (Ctrl+B)"
-                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  <Bold size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyWrapFormat('*', '*', '倾斜文字')}
-                  title="倾斜 (Ctrl+I)"
-                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  <Italic size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyWrapFormat('__', '__', '下划线文字')}
-                  title="下划线 (Ctrl+U)"
-                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  <Underline size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyWrapFormat('~~', '~~', '删除线文字')}
-                  title="删除线"
-                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  <Strikethrough size={15} />
-                </button>
-
-                <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
-
-                <div className="inline-flex items-center gap-1">
-                  <Type
-                    size={14}
-                    className="text-gray-400 dark:text-gray-500 mr-0.5"
-                  />
-                  {FONT_SIZE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => applyFontSize(opt.value)}
-                      title={`文字大小：${opt.label}`}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                        activeFontSize === opt.value
-                          ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
-                          : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
-
-                <div className="inline-flex items-center gap-1.5">
-                  <Palette
-                    size={14}
-                    className="text-gray-400 dark:text-gray-500 mr-0.5"
-                  />
-                  {FONT_COLOR_OPTIONS.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      onClick={() => applyFontColor(c.value)}
-                      title={`文字颜色：${c.label}`}
-                      aria-label={`文字颜色：${c.label}`}
-                      className={`w-4 h-4 rounded-full transition-transform cursor-pointer hover:scale-115 ${c.swatchClass} ${
-                        activeFontColor === c.value
-                          ? 'ring-2 ring-offset-2 ring-violet-500 dark:ring-offset-[#1E232D]'
-                          : 'opacity-80 hover:opacity-100'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-
+            {/* 所见即所得文字格式化工具栏（onMouseDown preventDefault 防止丢失选区） */}
+            <div className="flex flex-wrap items-center gap-1 pb-2 mb-2 border-b border-gray-100/80 dark:border-gray-800/60 select-none">
               <button
                 type="button"
-                onClick={() => setShowPreview((p) => !p)}
-                disabled={!inputValue.trim() && !showPreview}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  showPreview
-                    ? 'bg-violet-600 text-white cursor-pointer'
-                    : inputValue.trim()
-                      ? 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 cursor-pointer'
-                      : 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execBasicFormat('bold')}
+                title="加粗 (Ctrl+B)"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  activeMarks.bold
+                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
                 }`}
               >
-                {showPreview ? <Pencil size={12} /> : <Eye size={12} />}
-                {showPreview ? '继续编辑' : '预览效果'}
+                <Bold size={15} />
               </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execBasicFormat('italic')}
+                title="倾斜 (Ctrl+I)"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  activeMarks.italic
+                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                }`}
+              >
+                <Italic size={15} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execBasicFormat('underline')}
+                title="下划线 (Ctrl+U)"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  activeMarks.underline
+                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                }`}
+              >
+                <Underline size={15} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execBasicFormat('strikeThrough')}
+                title="删除线"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  activeMarks.strike
+                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                }`}
+              >
+                <Strikethrough size={15} />
+              </button>
+
+              <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+              <div className="inline-flex items-center gap-1">
+                <Type
+                  size={14}
+                  className="text-gray-400 dark:text-gray-500 mr-0.5"
+                />
+                {FONT_SIZE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applyFontSize(opt.value)}
+                    title={`文字大小：${opt.label}`}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                      activeFontSize === opt.value
+                        ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                        : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+              <div className="inline-flex items-center gap-1.5">
+                <Palette
+                  size={14}
+                  className="text-gray-400 dark:text-gray-500 mr-0.5"
+                />
+                {FONT_COLOR_OPTIONS.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applyFontColor(c.value)}
+                    title={`文字颜色：${c.label}`}
+                    aria-label={`文字颜色：${c.label}`}
+                    className={`w-4 h-4 rounded-full transition-transform cursor-pointer hover:scale-110 ${c.swatchClass} ${
+                      activeFontColor === c.value
+                        ? 'ring-2 ring-offset-2 ring-violet-500 dark:ring-offset-[#1E232D]'
+                        : 'opacity-80 hover:opacity-100'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
 
-            {/* 文本输入 / 效果预览 + 发布按钮 */}
+            {/* 所见即所得富文本输入区 + 发布按钮 */}
             <div className="flex items-end gap-2">
-              {showPreview ? (
-                <div className="flex-1 min-h-[44px] max-h-[160px] overflow-y-auto py-2 px-1 text-[15px] leading-relaxed text-gray-800 dark:text-gray-200 break-words whitespace-pre-wrap">
-                  {inputValue.trim() ? (
-                    <MemoRichText content={inputValue} />
-                  ) : (
-                    <span className="text-gray-400">暂无内容</span>
-                  )}
-                </div>
-              ) : (
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  maxLength={25600}
-                  className="flex-1 max-h-[160px] bg-transparent border-0 focus:ring-0 focus:border-transparent outline-none resize-none py-2 px-1 text-base text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
-                  placeholder={
-                    selectedTag === 'request'
-                      ? '发布精选'
+              <div className="relative flex-1 min-w-0">
+                {visibleLength === 0 && (
+                  <div className="pointer-events-none absolute inset-0 py-2 px-1 text-base text-gray-400 dark:text-gray-500 truncate select-none">
+                    {selectedTag === 'request'
+                      ? '写下想看的片名 / 年份，站长看到后会补源...'
                       : selectedTag === 'bug'
-                        ? '来条公告'
+                        ? '描述问题影片或线路，方便站长快速定位...'
                         : selectedTag === 'recommend'
-                          ? '整条长文'
-                          : 'Write Chat...'
-                  }
-                  value={inputValue}
-                  onChange={(e) => {
-                    setInputValue(e.target.value);
+                          ? '推荐一部好剧，粘贴本站 /play 链接可生成影片卡片...'
+                          : '想说点儿啥？留个言...'}
+                  </div>
+                )}
+                <div
+                  ref={editorRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-multiline="true"
+                  aria-label="留言输入框"
+                  onInput={() => {
+                    syncEditorContent();
                     if (errorMessage) setErrorMessage(null);
                   }}
+                  onKeyUp={syncActiveToolbarState}
+                  onMouseUp={syncActiveToolbarState}
+                  onPaste={(e) => {
+                    // 仅粘贴纯文本，防止外部网页带入脏 HTML 或内联样式
+                    e.preventDefault();
+                    const plainText = e.clipboardData.getData('text/plain');
+                    if (plainText) {
+                      document.execCommand('insertText', false, plainText);
+                      syncEditorContent();
+                    }
+                  }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
                     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
                       const k = e.key.toLowerCase();
                       if (k === 'b') {
                         e.preventDefault();
-                        applyWrapFormat('**', '**', '加粗文字');
+                        execBasicFormat('bold');
                         return;
                       }
                       if (k === 'i') {
                         e.preventDefault();
-                        applyWrapFormat('*', '*', '倾斜文字');
+                        execBasicFormat('italic');
                         return;
                       }
                       if (k === 'u') {
                         e.preventDefault();
-                        applyWrapFormat('__', '__', '下划线文字');
+                        execBasicFormat('underline');
                         return;
                       }
                     }
@@ -999,8 +1107,9 @@ function MemoPageClient() {
                       handleAddMemo();
                     }
                   }}
+                  className="min-h-[42px] max-h-[180px] overflow-y-auto py-2 px-1 text-[15px] leading-relaxed text-gray-900 dark:text-gray-100 outline-none break-words whitespace-pre-wrap [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
                 />
-              )}
+              </div>
 
               <button
                 onClick={handleAddMemo}
@@ -1046,7 +1155,7 @@ function MemoPageClient() {
                 inputValue.length >= 25600 ? 'text-red-500 dark:text-red-400 font-bold' : 'opacity-70'
               }`}
             >
-              {inputValue.length} / 25600
+              {visibleLength} / 25600
             </span>
           </div>
         </div>
@@ -1125,7 +1234,7 @@ function MemoPageClient() {
             <div className="text-center py-20">
               <span className="text-5xl mb-3 block opacity-30 grayscale filter">📝</span>
               <p className="text-gray-500 dark:text-gray-400 text-base font-medium">
-                {memos.length === 0 ? 'Write Chat' : '当前筛选条件下暂无Write Chat'}
+                {memos.length === 0 ? '给紫月留言' : '当前筛选条件下暂无留言'}
               </p>
             </div>
           ) : (
@@ -1389,7 +1498,7 @@ function MemoPageClient() {
                           type="button"
                           onClick={() => {
                             setReplyTarget(memo);
-                            textareaRef.current?.focus();
+                            editorRef.current?.focus();
                           }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-gray-400 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/40 dark:hover:text-violet-300 transition-colors cursor-pointer"
                           title="回复这条留言"
