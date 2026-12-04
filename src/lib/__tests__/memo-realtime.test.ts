@@ -9,6 +9,7 @@ import {
   resetMemoEventHubForTests,
   subscribeMemoEvents,
 } from '../memo-events';
+import { parseMemoFormat, stripMemoFormatting } from '../memo-format';
 
 (globalThis as any).TextEncoder ??= TextEncoder;
 (globalThis as any).TextDecoder ??= TextDecoder;
@@ -90,5 +91,30 @@ describe('Memo 实时推送事件中心（SSE + Redis Pub/Sub）与脱敏格式�
     const forAdmin = formatMemoForViewer(raw, 'boss', true);
     expect(forAdmin.is_owner).toBe(true);
     expect(forAdmin.my_reactions).toEqual([]);
+  });
+
+  test('parseMemoFormat 支持加粗/倾斜/下划线/删除线/字号/颜色，且拒绝非法参数与 HTML 注入', () => {
+    const sample =
+      '**加粗** *倾斜* __下划线__ ~~删除线~~ [size=lg]大字[/size] [color=red]红字[/color] [color=evil]非法色[/color] [size=99px]非法[/size] <script>alert(1)</script>';
+    const nodes = parseMemoFormat(sample);
+    expect(nodes.some((n) => n.type === 'bold')).toBe(true);
+    expect(nodes.some((n) => n.type === 'italic')).toBe(true);
+    expect(nodes.some((n) => n.type === 'underline')).toBe(true);
+    expect(nodes.some((n) => n.type === 'strike')).toBe(true);
+    expect(nodes.some((n) => n.type === 'size' && n.size === 'lg')).toBe(true);
+    expect(nodes.some((n) => n.type === 'color' && n.color === 'red')).toBe(true);
+    // 非法颜色、非法字号与 script 标签均原样保留为纯文本节点
+    expect(
+      nodes.some(
+        (n) =>
+          n.type === 'text' &&
+          n.text.includes('[color=evil]非法色[/color]') &&
+          n.text.includes('[size=99px]非法[/size]') &&
+          n.text.includes('<script>alert(1)</script>')
+      )
+    ).toBe(true);
+    expect(
+      stripMemoFormatting('**三体** [color=purple][size=xl]好看[/size][/color]')
+    ).toBe('三体 好看');
   });
 });

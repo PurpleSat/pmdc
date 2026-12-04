@@ -4,22 +4,45 @@
 import {
   AlertCircle,
   ArrowUp,
+  Bold,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Eye,
   Film,
+  Italic,
+  Maximize2,
+  Palette,
+  Pencil,
   Pin,
   Reply,
   Search,
+  Strikethrough,
   Trash2,
+  Type,
+  Underline,
   User,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import {
+  MemoFontColor,
+  MemoFontSize,
+  MemoFormatNode,
+  parseMemoFormat,
+  stripMemoFormatting,
+} from '@/lib/memo-format';
 import { Memo, MemoReactionKey, MemoStatus, MemoTag } from '@/lib/types';
 
 import PageLayout from '@/components/PageLayout';
@@ -73,6 +96,103 @@ const AVATAR_PALETTES = [
   'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
   'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300',
 ];
+
+const FONT_SIZE_OPTIONS: Array<{ value: MemoFontSize; label: string }> = [
+  { value: 'sm', label: '小' },
+  { value: 'base', label: '标准' },
+  { value: 'lg', label: '大' },
+  { value: 'xl', label: '特大' },
+];
+
+const FONT_SIZE_CLASS: Record<MemoFontSize, string> = {
+  sm: 'text-xs',
+  base: 'text-[15px]',
+  lg: 'text-lg leading-snug',
+  xl: 'text-xl leading-snug',
+};
+
+const FONT_COLOR_OPTIONS: Array<{
+  value: MemoFontColor;
+  label: string;
+  swatchClass: string;
+}> = [
+  { value: 'default', label: '默认', swatchClass: 'bg-gray-700 dark:bg-gray-200' },
+  { value: 'red', label: '红色', swatchClass: 'bg-red-500' },
+  { value: 'amber', label: '橙黄', swatchClass: 'bg-amber-500' },
+  { value: 'green', label: '绿色', swatchClass: 'bg-emerald-500' },
+  { value: 'blue', label: '蓝色', swatchClass: 'bg-blue-500' },
+  { value: 'purple', label: '紫色', swatchClass: 'bg-violet-500' },
+  { value: 'pink', label: '粉色', swatchClass: 'bg-pink-500' },
+  { value: 'gray', label: '浅灰', swatchClass: 'bg-gray-400' },
+];
+
+const FONT_COLOR_CLASS: Record<MemoFontColor, string> = {
+  default: 'text-gray-700 dark:text-gray-300',
+  red: 'text-red-600 dark:text-red-400',
+  amber: 'text-amber-600 dark:text-amber-400',
+  green: 'text-emerald-600 dark:text-emerald-400',
+  blue: 'text-blue-600 dark:text-blue-400',
+  purple: 'text-violet-600 dark:text-violet-400',
+  pink: 'text-pink-600 dark:text-pink-400',
+  gray: 'text-gray-500 dark:text-gray-400',
+};
+
+const FULLSCREEN_CHAR_THRESHOLD = 440;
+const FULLSCREEN_LINE_THRESHOLD = 8;
+
+function renderFormatNodes(
+  nodes: MemoFormatNode[],
+  keyPrefix = 'n'
+): React.ReactNode[] {
+  return nodes.map((node, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (node.type) {
+      case 'text':
+        return <React.Fragment key={key}>{node.text}</React.Fragment>;
+      case 'bold':
+        return (
+          <strong key={key} className="font-bold text-gray-900 dark:text-gray-100">
+            {renderFormatNodes(node.children, key)}
+          </strong>
+        );
+      case 'italic':
+        return (
+          <em key={key} className="italic">
+            {renderFormatNodes(node.children, key)}
+          </em>
+        );
+      case 'underline':
+        return (
+          <span key={key} className="underline underline-offset-2">
+            {renderFormatNodes(node.children, key)}
+          </span>
+        );
+      case 'strike':
+        return (
+          <del key={key} className="line-through opacity-75">
+            {renderFormatNodes(node.children, key)}
+          </del>
+        );
+      case 'size':
+        return (
+          <span key={key} className={FONT_SIZE_CLASS[node.size]}>
+            {renderFormatNodes(node.children, key)}
+          </span>
+        );
+      case 'color':
+        return (
+          <span key={key} className={FONT_COLOR_CLASS[node.color]}>
+            {renderFormatNodes(node.children, key)}
+          </span>
+        );
+    }
+  });
+}
+
+function MemoRichText({ content }: { content: string }) {
+  const nodes = useMemo(() => parseMemoFormat(content), [content]);
+  return <>{renderFormatNodes(nodes)}</>;
+}
 
 function getAvatarClass(name?: string): string {
   if (!name) return AVATAR_PALETTES[0];
@@ -169,6 +289,11 @@ function MemoPageClient() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const [selectedTag, setSelectedTag] = useState<MemoTag>('chat');
+  const [activeFontSize, setActiveFontSize] = useState<MemoFontSize>('base');
+  const [activeFontColor, setActiveFontColor] =
+    useState<MemoFontColor>('default');
+  const [showPreview, setShowPreview] = useState(false);
+  const [readingMemoId, setReadingMemoId] = useState<number | null>(null);
   const [replyTarget, setReplyTarget] = useState<Memo | null>(null);
   const [filterTag, setFilterTag] = useState<MemoTag | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -349,12 +474,127 @@ function MemoPageClient() {
       if (filterTag !== 'all' && mTag !== filterTag) return false;
       if (!q) return true;
       return (
-        m.content.toLowerCase().includes(q) ||
+        stripMemoFormatting(m.content).toLowerCase().includes(q) ||
         (m.username || '').toLowerCase().includes(q) ||
         (m.reply_to?.excerpt || '').toLowerCase().includes(q)
       );
     });
   }, [memos, filterTag, searchQuery]);
+
+  /** 在光标/选区处包裹安全轻标记语法，支持快捷编辑 */
+  const applyWrapFormat = useCallback(
+    (prefix: string, suffix: string, placeholder: string) => {
+      setShowPreview(false);
+      const el = textareaRef.current;
+      const start = el?.selectionStart ?? inputValue.length;
+      const end = el?.selectionEnd ?? inputValue.length;
+      const selected = inputValue.slice(start, end);
+      const inner = selected || placeholder;
+      const next =
+        inputValue.slice(0, start) +
+        prefix +
+        inner +
+        suffix +
+        inputValue.slice(end);
+      setInputValue(next);
+      if (errorMessage) setErrorMessage(null);
+
+      requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        ta.focus();
+        const selStart = start + prefix.length;
+        const selEnd = selStart + inner.length;
+        ta.setSelectionRange(selStart, selEnd);
+      });
+    },
+    [inputValue, errorMessage]
+  );
+
+  const applyFontSize = useCallback(
+    (size: MemoFontSize) => {
+      setActiveFontSize(size);
+      if (size === 'base') {
+        const el = textareaRef.current;
+        if (el) {
+          const start = el.selectionStart ?? 0;
+          const end = el.selectionEnd ?? 0;
+          const selected = inputValue.slice(start, end);
+          const stripped = selected.replace(
+            /\[size=(?:sm|base|lg|xl)\]([\s\S]*?)\[\/size\]/g,
+            '$1'
+          );
+          if (selected && stripped !== selected) {
+            setInputValue(
+              inputValue.slice(0, start) + stripped + inputValue.slice(end)
+            );
+          }
+        }
+        return;
+      }
+      applyWrapFormat(`[size=${size}]`, '[/size]', '调整字号文字');
+    },
+    [applyWrapFormat, inputValue]
+  );
+
+  const applyFontColor = useCallback(
+    (color: MemoFontColor) => {
+      setActiveFontColor(color);
+      if (color === 'default') {
+        const el = textareaRef.current;
+        if (el) {
+          const start = el.selectionStart ?? 0;
+          const end = el.selectionEnd ?? 0;
+          const selected = inputValue.slice(start, end);
+          const stripped = selected.replace(
+            /\[color=(?:default|red|amber|green|blue|purple|pink|gray)\]([\s\S]*?)\[\/color\]/g,
+            '$1'
+          );
+          if (selected && stripped !== selected) {
+            setInputValue(
+              inputValue.slice(0, start) + stripped + inputValue.slice(end)
+            );
+          }
+        }
+        return;
+      }
+      applyWrapFormat(`[color=${color}]`, '[/color]', '彩色文字');
+    },
+    [applyWrapFormat, inputValue]
+  );
+
+  const readingMemo = useMemo(
+    () =>
+      readingMemoId === null
+        ? null
+        : memos.find((m) => m.id === readingMemoId) ?? null,
+    [memos, readingMemoId]
+  );
+
+  // 若全屏阅读中的留言被 SSE 删除，自动关闭弹窗并提示
+  useEffect(() => {
+    if (readingMemoId !== null && !loading && !readingMemo) {
+      setReadingMemoId(null);
+      showToast('该留言已被删除');
+    }
+  }, [readingMemoId, readingMemo, loading, showToast]);
+
+  // 全屏阅读时锁定底层滚动并支持 Esc 退出
+  useEffect(() => {
+    if (readingMemoId === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setReadingMemoId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [readingMemoId]);
 
   // 添加便利贴
   const handleAddMemo = async () => {
@@ -380,6 +620,9 @@ function MemoPageClient() {
       if (res.ok) {
         setInputValue('');
         setReplyTarget(null);
+        setShowPreview(false);
+        setActiveFontSize('base');
+        setActiveFontColor('default');
         setRecentPostTimes((prev) => [...prev, Date.now()].slice(-4));
         if (data.memo) {
           const created: Memo = data.memo;
@@ -601,34 +844,163 @@ function MemoPageClient() {
               </div>
             )}
 
-            {/* 文本输入 + 发布按钮 */}
+            {/* 文字格式化工具栏（加粗 / 倾斜 / 下划线 / 删除线 / 字号 / 预览） */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-gray-100/80 dark:border-gray-800/60">
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => applyWrapFormat('**', '**', '加粗文字')}
+                  title="加粗 (Ctrl+B)"
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                >
+                  <Bold size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyWrapFormat('*', '*', '倾斜文字')}
+                  title="倾斜 (Ctrl+I)"
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                >
+                  <Italic size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyWrapFormat('__', '__', '下划线文字')}
+                  title="下划线 (Ctrl+U)"
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                >
+                  <Underline size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyWrapFormat('~~', '~~', '删除线文字')}
+                  title="删除线"
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                >
+                  <Strikethrough size={15} />
+                </button>
+
+                <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+                <div className="inline-flex items-center gap-1">
+                  <Type
+                    size={14}
+                    className="text-gray-400 dark:text-gray-500 mr-0.5"
+                  />
+                  {FONT_SIZE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => applyFontSize(opt.value)}
+                      title={`文字大小：${opt.label}`}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        activeFontSize === opt.value
+                          ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                          : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+                <div className="inline-flex items-center gap-1.5">
+                  <Palette
+                    size={14}
+                    className="text-gray-400 dark:text-gray-500 mr-0.5"
+                  />
+                  {FONT_COLOR_OPTIONS.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      onClick={() => applyFontColor(c.value)}
+                      title={`文字颜色：${c.label}`}
+                      aria-label={`文字颜色：${c.label}`}
+                      className={`w-4 h-4 rounded-full transition-transform cursor-pointer hover:scale-115 ${c.swatchClass} ${
+                        activeFontColor === c.value
+                          ? 'ring-2 ring-offset-2 ring-violet-500 dark:ring-offset-[#1E232D]'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPreview((p) => !p)}
+                disabled={!inputValue.trim() && !showPreview}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                  showPreview
+                    ? 'bg-violet-600 text-white cursor-pointer'
+                    : inputValue.trim()
+                      ? 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 cursor-pointer'
+                      : 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                }`}
+              >
+                {showPreview ? <Pencil size={12} /> : <Eye size={12} />}
+                {showPreview ? '继续编辑' : '预览效果'}
+              </button>
+            </div>
+
+            {/* 文本输入 / 效果预览 + 发布按钮 */}
             <div className="flex items-end gap-2">
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                maxLength={25600}
-                className="flex-1 max-h-[160px] bg-transparent border-0 focus:ring-0 focus:border-transparent outline-none resize-none py-2 px-1 text-base text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
-                placeholder={
-                  selectedTag === 'request'
-                    ? '写下想看的片名 / 年份，站长看到后会补源...'
-                    : selectedTag === 'bug'
-                      ? '描述问题影片或线路，方便站长快速定位...'
-                      : selectedTag === 'recommend'
-                        ? '推荐一部好剧，粘贴本站 /play 链接可生成影片卡片...'
-                        : '想说点儿啥？留个言...'
-                }
-                value={inputValue}
-                onChange={(e) => {
-                  setInputValue(e.target.value);
-                  if (errorMessage) setErrorMessage(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleAddMemo();
+              {showPreview ? (
+                <div className="flex-1 min-h-[44px] max-h-[160px] overflow-y-auto py-2 px-1 text-[15px] leading-relaxed text-gray-800 dark:text-gray-200 break-words whitespace-pre-wrap">
+                  {inputValue.trim() ? (
+                    <MemoRichText content={inputValue} />
+                  ) : (
+                    <span className="text-gray-400">暂无内容</span>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  maxLength={25600}
+                  className="flex-1 max-h-[160px] bg-transparent border-0 focus:ring-0 focus:border-transparent outline-none resize-none py-2 px-1 text-base text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
+                  placeholder={
+                    selectedTag === 'request'
+                      ? '写下想看的片名 / 年份，站长看到后会补源...'
+                      : selectedTag === 'bug'
+                        ? '描述问题影片或线路，方便站长快速定位...'
+                        : selectedTag === 'recommend'
+                          ? '推荐一部好剧，粘贴本站 /play 链接可生成影片卡片...'
+                          : '想说点儿啥？留个言...'
                   }
-                }}
-              />
+                  value={inputValue}
+                  onChange={(e) => {
+                    setInputValue(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                      const k = e.key.toLowerCase();
+                      if (k === 'b') {
+                        e.preventDefault();
+                        applyWrapFormat('**', '**', '加粗文字');
+                        return;
+                      }
+                      if (k === 'i') {
+                        e.preventDefault();
+                        applyWrapFormat('*', '*', '倾斜文字');
+                        return;
+                      }
+                      if (k === 'u') {
+                        e.preventDefault();
+                        applyWrapFormat('__', '__', '下划线文字');
+                        return;
+                      }
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleAddMemo();
+                    }
+                  }}
+                />
+              )}
 
               <button
                 onClick={handleAddMemo}
@@ -764,8 +1136,10 @@ function MemoPageClient() {
                 const displayName = memo.username || memo.user_id || '匿名用户';
                 const isFresh = freshIds.has(memo.id);
                 const isExpanded = expandedIds.has(memo.id);
+                const plainContent = stripMemoFormatting(memo.content);
                 const isLong =
-                  memo.content.length > 260 || memo.content.split('\n').length > 6;
+                  plainContent.length > FULLSCREEN_CHAR_THRESHOLD ||
+                  plainContent.split('\n').length > FULLSCREEN_LINE_THRESHOLD;
                 const playLinks = extractInternalPlayLinks(memo.content);
                 const nextAdminStatus: MemoStatus | null =
                   memo.status
@@ -912,33 +1286,44 @@ function MemoPageClient() {
                       </div>
                     )}
 
-                    {/* 正文内容（纯文本 + 长文折叠替代内嵌滚动条） */}
+                    {/* 正文内容（安全富文本 + 超 440 字 / 8 行折叠与全屏阅读入口） */}
                     <div className="mb-3">
                       <p
                         className={`text-gray-700 dark:text-gray-300 text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
-                          isLong && !isExpanded ? 'line-clamp-6' : ''
+                          isLong && !isExpanded ? 'line-clamp-[8]' : ''
                         }`}
                       >
-                        {memo.content}
+                        <MemoRichText content={memo.content} />
                       </p>
                       {isLong && (
-                        <button
-                          type="button"
-                          onClick={() => toggleExpand(memo.id)}
-                          className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-                        >
-                          {isExpanded ? (
-                            <>
-                              收起
-                              <ChevronUp size={13} />
-                            </>
-                          ) : (
-                            <>
-                              展开全文
-                              <ChevronDown size={13} />
-                            </>
-                          )}
-                        </button>
+                        <div className="mt-2 flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(memo.id)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <>
+                                收起
+                                <ChevronUp size={13} />
+                              </>
+                            ) : (
+                              <>
+                                展开全文
+                                <ChevronDown size={13} />
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReadingMemoId(memo.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-violet-50 hover:bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:hover:bg-violet-900/60 dark:text-violet-300 transition-colors cursor-pointer"
+                            title="进入全屏阅读模式"
+                          >
+                            <Maximize2 size={12} />
+                            全屏阅读
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -1036,6 +1421,148 @@ function MemoPageClient() {
             </div>
           )}
         </div>
+
+        {/* 全屏阅读模式弹窗（z-[700] 覆盖底部导航栏，右上角固定退出按钮，支持 Esc 退出） */}
+        {readingMemo && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="全屏阅读留言"
+            className="fixed inset-0 z-[700] bg-white/95 dark:bg-[#0F111A]/95 backdrop-blur-xl flex flex-col"
+          >
+            {/* 顶部栏：作者信息 + 右上角退出按钮 */}
+            <div className="flex items-center justify-between gap-3 px-5 sm:px-8 py-4 border-b border-gray-200/80 dark:border-gray-800 flex-shrink-0">
+              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${getAvatarClass(readingMemo.username || readingMemo.user_id)}`}
+                >
+                  {readingMemo.username ? (
+                    readingMemo.username[0].toUpperCase()
+                  ) : (
+                    <User size={14} />
+                  )}
+                </div>
+                <span className="text-sm sm:text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
+                  {readingMemo.username || readingMemo.user_id || '匿名用户'}
+                </span>
+                {readingMemo.role === 'owner' && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300">
+                    站长
+                  </span>
+                )}
+                {readingMemo.role === 'admin' && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-sky-100 text-sky-700 dark:bg-sky-900/50 dark:text-sky-300">
+                    管理
+                  </span>
+                )}
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                    (TAG_META[readingMemo.tag || 'chat'] || TAG_META.chat)
+                      .pillClass
+                  }`}
+                >
+                  {(TAG_META[readingMemo.tag || 'chat'] || TAG_META.chat).label}
+                </span>
+                <span
+                  title={formatExactDate(readingMemo.created_at)}
+                  className="text-xs text-gray-400 dark:text-gray-500 font-mono"
+                >
+                  {formatExactDate(readingMemo.created_at)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setReadingMemoId(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 text-xs sm:text-sm font-medium transition-colors flex-shrink-0 cursor-pointer"
+                title="退出全屏 (Esc)"
+              >
+                <X size={16} />
+                <span>退出全屏</span>
+              </button>
+            </div>
+
+            {/* 正文全屏滚动阅读区 */}
+            <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 sm:py-8">
+              <div className="max-w-4xl mx-auto">
+                {readingMemo.reply_to && (
+                  <div className="mb-5 px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/60 border-l-2 border-violet-400 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                    <span className="font-medium text-gray-700 dark:text-gray-300">
+                      回复 @{readingMemo.reply_to.username}：
+                    </span>
+                    <span className="break-words">
+                      {readingMemo.reply_to.excerpt}
+                    </span>
+                  </div>
+                )}
+
+                <div className="text-gray-800 dark:text-gray-200 text-base sm:text-[17px] leading-8 break-words whitespace-pre-wrap">
+                  <MemoRichText content={readingMemo.content} />
+                </div>
+
+                {(() => {
+                  const fullPlayLinks = extractInternalPlayLinks(
+                    readingMemo.content
+                  );
+                  if (fullPlayLinks.length === 0) return null;
+                  return (
+                    <div className="mt-6 flex flex-wrap gap-2">
+                      {fullPlayLinks.map((pl) => (
+                        <Link
+                          key={pl.href}
+                          href={pl.href}
+                          onClick={() => setReadingMemoId(null)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 dark:hover:bg-violet-900/60 text-violet-700 dark:text-violet-300 text-xs sm:text-sm font-medium border border-violet-200/60 dark:border-violet-800/50 transition-colors"
+                        >
+                          <Film size={14} />
+                          <span>{pl.title}</span>
+                          <span className="opacity-70">· 前往观看</span>
+                        </Link>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* 底部互动栏 */}
+            <div className="px-5 sm:px-8 py-3.5 border-t border-gray-200/80 dark:border-gray-800 flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                {REACTION_LIST.map((r) => {
+                  const count = readingMemo.reaction_counts?.[r.key] ?? 0;
+                  const reacted = Boolean(
+                    readingMemo.my_reactions?.includes(r.key)
+                  );
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() =>
+                        handlePatchMemo(readingMemo.id, {
+                          toggleReaction: r.key,
+                        })
+                      }
+                      title={r.label}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors cursor-pointer ${
+                        reacted
+                          ? 'bg-violet-50 border-violet-300 text-violet-700 dark:bg-violet-950/60 dark:border-violet-600 dark:text-violet-300'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100 dark:bg-gray-800/60 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'
+                      }`}
+                    >
+                      <span>{r.emoji}</span>
+                      {count > 0 && (
+                        <span className="font-mono text-[11px]">{count}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-xs text-gray-400 dark:text-gray-500">
+                共 {stripMemoFormatting(readingMemo.content).length} 字 · 按 Esc 退出
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </PageLayout>
   );

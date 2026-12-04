@@ -8,6 +8,7 @@ import { getClientIp } from '@/lib/client-ip';
 import { readLimitedJson } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 import { db } from '@/lib/db';
+import { stripMemoFormatting } from '@/lib/memo-format';
 import { rejectIfLocalStorageMode } from '@/lib/storage-mode';
 import { MemoReplyRef } from '@/lib/types';
 
@@ -109,7 +110,7 @@ export async function POST(request: NextRequest) {
       const existing = await db.getMemos(authUser.username, isAdmin);
       const target = existing.find((m) => m.id === replyToId);
       if (target) {
-        const cleanExcerpt = target.content.replace(/\s+/g, ' ').trim();
+        const cleanExcerpt = stripMemoFormatting(target.content).replace(/\s+/g, ' ').trim();
         replyTo = {
           id: target.id,
           username: target.username || target.user_id || '匿名用户',
