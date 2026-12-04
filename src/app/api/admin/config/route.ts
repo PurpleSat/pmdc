@@ -64,10 +64,12 @@ export async function GET(request: NextRequest) {
         ? {
             InviteConfig: config.InviteConfig,
             TurnstileConfig: config.TurnstileConfig,
+            MemoConfig: config.MemoConfig,
           }
         : {
             InviteConfig: undefined,
             TurnstileConfig: undefined,
+            MemoConfig: undefined,
           }),
     };
 

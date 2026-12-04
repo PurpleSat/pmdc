@@ -3,6 +3,14 @@
 import { TextDecoder, TextEncoder } from 'util';
 
 import {
+  buildPaginationItems,
+  MEMO_DEFAULT_MAX_TOTAL,
+  MEMO_MAX_CONTENT_LENGTH,
+  MEMO_PAGE_SIZE,
+  resolveMemoConfig,
+  resolveMemoRateLimitForRole,
+} from '../memo-config';
+import {
   acquireMemoStreamSlot,
   dispatchMemoEvent,
   formatMemoForViewer,
@@ -154,5 +162,90 @@ describe('Memo 实时推送事件中心（SSE + Redis Pub/Sub）与脱敏格式�
     const serialized = serializeEditorDomToMemo(fakeRoot);
     expect(serialized).toBe('**粗体** [color=red][size=lg]大红字[/size][/color]\n__第二行下划线__');
     expect(stripMemoFormatting(serialized)).toBe('粗体 大红字\n第二行下划线');
+  });
+
+  test('memo-config 默认值、边界钳制、角色频控豁免及 40 条/页分页逻辑', () => {
+    expect(MEMO_MAX_CONTENT_LENGTH).toBe(35000);
+    expect(MEMO_DEFAULT_MAX_TOTAL).toBe(500);
+    expect(MEMO_PAGE_SIZE).toBe(40);
+
+    const def = resolveMemoConfig(null);
+    expect(def).toEqual({
+      MaxMemos: 500,
+      UserRateLimitWindowMinutes: 10,
+      UserRateLimitCount: 2,
+      AdminRateLimitWindowMinutes: 10,
+      AdminRateLimitCount: 2,
+      ReadOnlyForUsers: false,
+    });
+
+    const clamped = resolveMemoConfig({
+      MemoConfig: {
+        MaxMemos: 99999,
+        UserRateLimitWindowMinutes: -5,
+        UserRateLimitCount: 0,
+        AdminRateLimitWindowMinutes: 5,
+        AdminRateLimitCount: 10,
+        ReadOnlyForUsers: true,
+      },
+    } as any);
+    expect(clamped.MaxMemos).toBe(5000);
+    expect(clamped.UserRateLimitWindowMinutes).toBe(0);
+    expect(clamped.ReadOnlyForUsers).toBe(true);
+
+    // 站长始终豁免
+    expect(resolveMemoRateLimitForRole(def, 'owner').exempt).toBe(true);
+    // 管理员按配置生效，0 表示豁免
+    expect(resolveMemoRateLimitForRole(def, 'admin')).toEqual({
+      exempt: false,
+      count: 2,
+      windowMinutes: 10,
+    });
+    expect(resolveMemoRateLimitForRole(clamped, 'user').exempt).toBe(true);
+    expect(resolveMemoRateLimitForRole(clamped, 'admin')).toEqual({
+      exempt: false,
+      count: 10,
+      windowMinutes: 5,
+    });
+
+    // 分页：<=9 全部显示，>9 首页显示 1..9 + ...，超过第 9 页后平滑滑动
+    expect(buildPaginationItems(1, 5)).toEqual([1, 2, 3, 4, 5]);
+    expect(buildPaginationItems(1, 13)).toEqual([
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      'ellipsis',
+    ]);
+    expect(buildPaginationItems(10, 13)).toEqual([
+      'ellipsis',
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      'ellipsis',
+    ]);
+    expect(buildPaginationItems(13, 13)).toEqual([
+      'ellipsis',
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+    ]);
   });
 });

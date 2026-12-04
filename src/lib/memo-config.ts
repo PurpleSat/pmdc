@@ -1,0 +1,124 @@
+import type { AdminConfig, MemoConfig } from '@/lib/admin.types';
+
+export const MEMO_MAX_CONTENT_LENGTH = 35000;
+export const MEMO_MIN_TOTAL_LIMIT = 50;
+export const MEMO_MAX_TOTAL_LIMIT = 5000;
+export const MEMO_DEFAULT_MAX_TOTAL = 500;
+export const MEMO_PAGE_SIZE = 40;
+
+export const DEFAULT_MEMO_CONFIG: MemoConfig = {
+  MaxMemos: MEMO_DEFAULT_MAX_TOTAL,
+  UserRateLimitWindowMinutes: 10,
+  UserRateLimitCount: 2,
+  AdminRateLimitWindowMinutes: 10,
+  AdminRateLimitCount: 2,
+  ReadOnlyForUsers: false,
+};
+
+export interface EffectiveMemoRateLimit {
+  exempt: boolean;
+  count: number;
+  windowMinutes: number;
+}
+
+function clampInt(val: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.floor(n), min), max);
+}
+
+/** 解析完整的 Memo 管理配置（缺省字段安全回退至默认值） */
+export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
+  const raw = config?.MemoConfig;
+  if (!raw) {
+    return { ...DEFAULT_MEMO_CONFIG };
+  }
+  return {
+    MaxMemos: clampInt(
+      raw.MaxMemos,
+      DEFAULT_MEMO_CONFIG.MaxMemos,
+      MEMO_MIN_TOTAL_LIMIT,
+      MEMO_MAX_TOTAL_LIMIT
+    ),
+    UserRateLimitWindowMinutes: clampInt(
+      raw.UserRateLimitWindowMinutes,
+      DEFAULT_MEMO_CONFIG.UserRateLimitWindowMinutes,
+      0,
+      1440
+    ),
+    UserRateLimitCount: clampInt(
+      raw.UserRateLimitCount,
+      DEFAULT_MEMO_CONFIG.UserRateLimitCount,
+      0,
+      1000
+    ),
+    AdminRateLimitWindowMinutes: clampInt(
+      raw.AdminRateLimitWindowMinutes,
+      DEFAULT_MEMO_CONFIG.AdminRateLimitWindowMinutes,
+      0,
+      1440
+    ),
+    AdminRateLimitCount: clampInt(
+      raw.AdminRateLimitCount,
+      DEFAULT_MEMO_CONFIG.AdminRateLimitCount,
+      0,
+      1000
+    ),
+    ReadOnlyForUsers: Boolean(raw.ReadOnlyForUsers),
+  };
+}
+
+/** 按角色解析生效的发帖频控规则：站长始终豁免，管理员/普通用户按后台配置生效（任一项为 0 表示不限制） */
+export function resolveMemoRateLimitForRole(
+  memoCfg: MemoConfig,
+  role: string | null | undefined
+): EffectiveMemoRateLimit {
+  if (role === 'owner') {
+    return { exempt: true, count: 0, windowMinutes: 0 };
+  }
+  if (role === 'admin') {
+    const count = memoCfg.AdminRateLimitCount;
+    const windowMinutes = memoCfg.AdminRateLimitWindowMinutes;
+    return {
+      exempt: count <= 0 || windowMinutes <= 0,
+      count,
+      windowMinutes,
+    };
+  }
+  const count = memoCfg.UserRateLimitCount;
+  const windowMinutes = memoCfg.UserRateLimitWindowMinutes;
+  return {
+    exempt: count <= 0 || windowMinutes <= 0,
+    count,
+    windowMinutes,
+  };
+}
+
+export type PaginationItem = number | 'ellipsis';
+
+/**
+ * 构建分页按钮序列：
+ * - 总页数 <= 9：显示全部 1..totalPages
+ * - 总页数 > 9：最多显示 9 个数字页码，超过部分以 '...' 省略，翻页至第 9 页之后时平滑滑动窗口
+ */
+export function buildPaginationItems(
+  currentPage: number,
+  totalPages: number
+): PaginationItem[] {
+  if (totalPages <= 1) return [1];
+  if (totalPages <= 9) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (currentPage <= 8) {
+    return [1, 2, 3, 4, 5, 6, 7, 8, 9, 'ellipsis'];
+  }
+  const end = Math.min(totalPages, currentPage + 2);
+  const start = Math.max(1, end - 8);
+  const items: PaginationItem[] = [];
+  if (start > 1) items.push('ellipsis');
+  for (let p = start; p <= end; p++) {
+    items.push(p);
+  }
+  if (end < totalPages) items.push('ellipsis');
+  return items;
+}

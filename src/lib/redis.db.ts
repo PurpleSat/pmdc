@@ -5,6 +5,12 @@ import { createClient, RedisClientType } from 'redis';
 import { AdminConfig } from './admin.types';
 import { ConfigConflictError, UserExistsError } from './config-errors';
 import {
+  MEMO_DEFAULT_MAX_TOTAL,
+  MEMO_MAX_CONTENT_LENGTH,
+  MEMO_MAX_TOTAL_LIMIT,
+  MEMO_MIN_TOTAL_LIMIT,
+} from './memo-config';
+import {
   dispatchMemoEvent,
   formatMemoForViewer,
   MEMO_PUBSUB_CHANNEL,
@@ -33,7 +39,7 @@ function escapeRedisPattern(str: string): string {
 }
 
 // Memo留言板全站最大条数限制
-const MEMO_LIMIT = 256;
+const MEMO_LIMIT = MEMO_DEFAULT_MAX_TOTAL;
 
 // 2.8.13：原子条件 SREM Lua 脚本——仅当对应值键确实不存在时才从索引 Set 移除成员，
 // 彻底消除“清空记录/自愈清理”与“同一条记录并发重写”交错导致的永久隐身（ABA 竞态）
@@ -880,6 +886,51 @@ export class RedisStorage implements IStorage {
     dispatchMemoEvent(event);
   }
 
+  /**
+   * 按上限裁剪留言列表，优先保护置顶（pinned）留言不被新留言挤掉，并对被裁剪的留言广播 deleted 事件。
+   */
+  async trimMemos(maxMemos: number): Promise<number> {
+    const safeLimit = Math.min(
+      Math.max(Math.floor(maxMemos || MEMO_LIMIT), MEMO_MIN_TOTAL_LIMIT),
+      MEMO_MAX_TOTAL_LIMIT
+    );
+    const rawList = await this.client.lRange(this.memosKey(), 0, -1);
+    if (!rawList || rawList.length <= safeLimit) return 0;
+
+    // 找出所有置顶留言索引，其余按最新优先保留，直至总条数不超过 safeLimit
+    const parsed = rawList.map((raw) => ({ raw, memo: safeJsonParse<Memo>(raw) }));
+    const keepIndices = new Set<number>();
+
+    parsed.forEach((entry, idx) => {
+      if (entry.memo?.pinned) {
+        keepIndices.add(idx);
+      }
+    });
+
+    for (let idx = 0; idx < parsed.length && keepIndices.size < safeLimit; idx++) {
+      if (!keepIndices.has(idx)) {
+        keepIndices.add(idx);
+      }
+    }
+
+    const removed: Array<{ raw: string; id?: number }> = [];
+    for (let idx = parsed.length - 1; idx >= 0; idx--) {
+      if (!keepIndices.has(idx)) {
+        removed.push({ raw: parsed[idx].raw, id: parsed[idx].memo?.id });
+      }
+    }
+
+    if (removed.length === 0) return 0;
+
+    for (const item of removed) {
+      await this.client.lRem(this.memosKey(), 1, item.raw);
+      if (typeof item.id === 'number') {
+        await this.publishMemoEvent({ type: 'deleted', id: item.id });
+      }
+    }
+    return removed.length;
+  }
+
   async addMemo(
     userName: string,
     content: string,
@@ -889,13 +940,28 @@ export class RedisStorage implements IStorage {
     if (!trimmed || trimmed.length === 0) {
       throw new Error('留言内容不能为空');
     }
-    if (trimmed.length > 25600) {
-      throw new Error('留言内容不能超过 25600 个字符');
+    if (trimmed.length > MEMO_MAX_CONTENT_LENGTH) {
+      throw new Error(`留言内容不能超过 ${MEMO_MAX_CONTENT_LENGTH} 个字符`);
     }
 
-    const isAllowed = await this.checkRateLimit(`memo:rate:${userName}`, 2, 600000);
-    if (!isAllowed) {
-      throw new Error('发布过于频繁，10分钟内最多只能发布 2 条留言。');
+    const rateLimit = options?.rateLimit ?? {
+      exempt: options?.role === 'owner',
+      count: 2,
+      windowMinutes: 10,
+    };
+
+    if (!rateLimit.exempt && rateLimit.count > 0 && rateLimit.windowMinutes > 0) {
+      const windowMs = rateLimit.windowMinutes * 60 * 1000;
+      const isAllowed = await this.checkRateLimit(
+        `memo:rate:${userName}`,
+        rateLimit.count,
+        windowMs
+      );
+      if (!isAllowed) {
+        throw new Error(
+          `发布过于频繁，${rateLimit.windowMinutes} 分钟内最多只能发布 ${rateLimit.count} 条留言。`
+        );
+      }
     }
 
     const memoData: Memo = {
@@ -913,7 +979,7 @@ export class RedisStorage implements IStorage {
     const jsonStr = JSON.stringify(memoData);
 
     await this.client.lPush(this.memosKey(), jsonStr);
-    await this.client.lTrim(this.memosKey(), 0, MEMO_LIMIT - 1);
+    await this.trimMemos(options?.maxMemos ?? MEMO_LIMIT);
     await this.publishMemoEvent({ type: 'added', memo: memoData });
 
     return formatMemoForViewer(memoData, userName, true);

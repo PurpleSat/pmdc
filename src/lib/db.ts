@@ -356,6 +356,13 @@ export class DbManager {
     return false;
   }
 
+  async trimMemos(maxMemos: number): Promise<number> {
+    if (this.storage && typeof (this.storage as any).trimMemos === 'function') {
+      return await (this.storage as any).trimMemos(maxMemos);
+    }
+    return 0;
+  }
+
   // =========================================================================
   // 向下透传全局分布式限流功能
   // =========================================================================

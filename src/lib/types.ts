@@ -21,6 +21,12 @@ export interface AddMemoOptions {
   role?: 'owner' | 'admin' | 'user';
   tag?: MemoTag;
   reply_to?: MemoReplyRef | null;
+  maxMemos?: number;
+  rateLimit?: {
+    exempt: boolean;
+    count: number;
+    windowMinutes: number;
+  };
 }
 
 export interface UpdateMemoPatch {
@@ -144,6 +150,7 @@ export interface IStorage {
     isAdmin?: boolean
   ): Promise<Memo | null>;
   deleteMemo(userName: string, memoId: number, isAdmin?: boolean): Promise<boolean>;
+  trimMemos?(maxMemos: number): Promise<number>;
 
   // 【新增】：全局分布式限流机制 (用于登录/注册防刷)
   checkRateLimit(key: string, limit: number, windowMs: number): Promise<boolean>;

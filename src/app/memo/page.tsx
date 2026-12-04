@@ -8,6 +8,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Film,
@@ -34,6 +36,13 @@ import React, {
   useState,
 } from 'react';
 
+import {
+  buildPaginationItems,
+  EffectiveMemoRateLimit,
+  MEMO_DEFAULT_MAX_TOTAL,
+  MEMO_MAX_CONTENT_LENGTH,
+  MEMO_PAGE_SIZE,
+} from '@/lib/memo-config';
 import {
   MemoFontColor,
   MemoFontSize,
@@ -286,6 +295,14 @@ function extractInternalPlayLinks(
 function MemoPageClient() {
   const [memos, setMemos] = useState<Memo[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [maxMemos, setMaxMemos] = useState(MEMO_DEFAULT_MAX_TOTAL);
+  const [readOnlyForUsers, setReadOnlyForUsers] = useState(false);
+  const [rateLimit, setRateLimit] = useState<EffectiveMemoRateLimit>({
+    exempt: false,
+    count: 2,
+    windowMinutes: 10,
+  });
+  const [currentPage, setCurrentPage] = useState(1);
   const [inputValue, setInputValue] = useState('');
   const [visibleLength, setVisibleLength] = useState(0);
   const [selectedTag, setSelectedTag] = useState<MemoTag>('chat');
@@ -321,8 +338,19 @@ function MemoPageClient() {
   } | null>(null);
 
   const editorRef = useRef<HTMLDivElement>(null);
+  const listTopRef = useRef<HTMLDivElement>(null);
+  const maxMemosRef = useRef(MEMO_DEFAULT_MAX_TOTAL);
+  const currentPageRef = useRef(1);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    maxMemosRef.current = maxMemos;
+  }, [maxMemos]);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
 
   const showToast = useCallback(
     (message: string, tone: 'info' | 'error' = 'info') => {
@@ -348,6 +376,20 @@ function MemoPageClient() {
         setMemos(sortMemos(data.memos || []));
         if (typeof data.isAdmin === 'boolean') {
           setIsAdmin(data.isAdmin);
+        }
+        if (typeof data.maxMemos === 'number' && data.maxMemos > 0) {
+          setMaxMemos(data.maxMemos);
+          maxMemosRef.current = data.maxMemos;
+        }
+        if (typeof data.readOnlyForUsers === 'boolean') {
+          setReadOnlyForUsers(data.readOnlyForUsers);
+        }
+        if (data.rateLimit && typeof data.rateLimit.exempt === 'boolean') {
+          setRateLimit({
+            exempt: Boolean(data.rateLimit.exempt),
+            count: Number(data.rateLimit.count) || 0,
+            windowMinutes: Number(data.rateLimit.windowMinutes) || 0,
+          });
         }
       } else {
         const data = await res.json().catch(() => null);
@@ -404,7 +446,7 @@ function MemoPageClient() {
           setMemos((prev) => {
             if (prev.some((m) => m.id === incoming.id)) return prev;
             wasNew = true;
-            return sortMemos([incoming, ...prev].slice(0, 100));
+            return sortMemos([incoming, ...prev].slice(0, maxMemosRef.current));
           });
           if (wasNew) {
             setFreshIds((prev) => new Set(prev).add(incoming.id));
@@ -415,7 +457,10 @@ function MemoPageClient() {
                 return next;
               });
             }, 3500);
-            if (typeof window !== 'undefined' && window.scrollY > 220) {
+            if (
+              currentPageRef.current > 1 ||
+              (typeof window !== 'undefined' && window.scrollY > 220)
+            ) {
               setPendingNewCount((c) => c + 1);
             }
           }
@@ -441,7 +486,7 @@ function MemoPageClient() {
       }
     };
     const onScroll = () => {
-      if (window.scrollY <= 120) {
+      if (window.scrollY <= 120 && currentPageRef.current === 1) {
         setPendingNewCount(0);
       }
     };
@@ -508,11 +553,16 @@ function MemoPageClient() {
       document.removeEventListener('selectionchange', syncActiveToolbarState);
   }, [syncActiveToolbarState]);
 
+  const isReadOnlyBlocked = readOnlyForUsers && !isAdmin;
+
   const remainingQuota = useMemo(() => {
-    const cutoff = nowMs - 10 * 60 * 1000;
+    if (rateLimit.exempt || rateLimit.count <= 0 || rateLimit.windowMinutes <= 0) {
+      return Number.POSITIVE_INFINITY;
+    }
+    const cutoff = nowMs - rateLimit.windowMinutes * 60 * 1000;
     const recent = recentPostTimes.filter((t) => t > cutoff);
-    return Math.max(0, 2 - recent.length);
-  }, [recentPostTimes, nowMs]);
+    return Math.max(0, rateLimit.count - recent.length);
+  }, [recentPostTimes, nowMs, rateLimit]);
 
   const filteredMemos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -527,6 +577,44 @@ function MemoPageClient() {
       );
     });
   }, [memos, filterTag, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredMemos.length / MEMO_PAGE_SIZE));
+
+  // 切换标签或搜索词时回到第 1 页
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterTag, searchQuery]);
+
+  // 删除记录导致总页数缩减时自动回退至有效末页
+  useEffect(() => {
+    setCurrentPage((prev) => (prev > totalPages ? totalPages : prev));
+  }, [totalPages]);
+
+  const paginatedMemos = useMemo(() => {
+    const start = (currentPage - 1) * MEMO_PAGE_SIZE;
+    return filteredMemos.slice(start, start + MEMO_PAGE_SIZE);
+  }, [filteredMemos, currentPage]);
+
+  const paginationItems = useMemo(
+    () => buildPaginationItems(currentPage, totalPages),
+    [currentPage, totalPages]
+  );
+
+  const goToPage = useCallback(
+    (page: number) => {
+      const next = Math.min(Math.max(1, page), totalPages);
+      setCurrentPage(next);
+      if (next === 1) {
+        setPendingNewCount(0);
+      }
+      if (listTopRef.current) {
+        listTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [totalPages]
+  );
 
   /** 确保光标位于编辑区内部；若当前未聚焦则将光标移至末尾 */
   const ensureSelectionInEditor = useCallback((): Range | null => {
@@ -691,8 +779,9 @@ function MemoPageClient() {
 
   // 添加便利贴
   const handleAddMemo = async () => {
+    if (isReadOnlyBlocked) return;
     const content = inputValue.trim();
-    if (!content || isSubmitting || content.length > 25600) return;
+    if (!content || isSubmitting || content.length > MEMO_MAX_CONTENT_LENGTH) return;
 
     setIsSubmitting(true);
     setErrorMessage(null);
@@ -720,14 +809,17 @@ function MemoPageClient() {
         setActiveMarks({ bold: false, italic: false, underline: false, strike: false });
         setActiveFontSize('base');
         setActiveFontColor('default');
-        setRecentPostTimes((prev) => [...prev, Date.now()].slice(-4));
+        setRecentPostTimes((prev) =>
+          [...prev, Date.now()].slice(-Math.max(4, rateLimit.count + 2))
+        );
         if (data.memo) {
           const created: Memo = data.memo;
           setMemos((prev) =>
             prev.some((m) => m.id === created.id)
               ? prev
-              : sortMemos([created, ...prev].slice(0, 100))
+              : sortMemos([created, ...prev].slice(0, maxMemosRef.current))
           );
+          setCurrentPage(1);
         } else {
           fetchMemos();
         }
@@ -835,6 +927,7 @@ function MemoPageClient() {
   };
 
   const scrollToTop = () => {
+    setCurrentPage(1);
     setPendingNewCount(0);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -865,7 +958,8 @@ function MemoPageClient() {
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-xs font-medium shadow-lg transition-transform hover:scale-105 cursor-pointer"
             >
               <ArrowUp size={14} />
-              收到 {pendingNewCount} 条新Write Chat · 点击查看
+              收到 {pendingNewCount} 条新Write Chat ·{' '}
+              {currentPage > 1 ? '回到第 1 页查看' : '点击查看'}
             </button>
           </div>
         )}
@@ -919,6 +1013,14 @@ function MemoPageClient() {
                 })}
               </div>
             </div>
+
+            {/* 只读维护模式提示条（仅普通用户可见） */}
+            {isReadOnlyBlocked && (
+              <div className="mb-2.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+                <AlertCircle size={14} className="flex-shrink-0" />
+                <span>当前站长已开启只读维护模式，暂不支持普通用户发布新内容。</span>
+              </div>
+            )}
 
             {/* 单层回复引用预览条 */}
             {replyTarget && (
@@ -1062,7 +1164,7 @@ function MemoPageClient() {
                 )}
                 <div
                   ref={editorRef}
-                  contentEditable
+                  contentEditable={!isReadOnlyBlocked}
                   suppressContentEditableWarning
                   role="textbox"
                   aria-multiline="true"
@@ -1113,10 +1215,18 @@ function MemoPageClient() {
 
               <button
                 onClick={handleAddMemo}
-                disabled={!inputValue.trim() || isSubmitting || inputValue.length > 25600}
-                title="发布记录"
+                disabled={
+                  isReadOnlyBlocked ||
+                  !inputValue.trim() ||
+                  isSubmitting ||
+                  inputValue.length > MEMO_MAX_CONTENT_LENGTH
+                }
+                title={isReadOnlyBlocked ? '只读维护模式中' : '发布记录'}
                 className={`p-1 rounded-full transition-all duration-300 flex-shrink-0 ${
-                  inputValue.trim() && !isSubmitting && inputValue.length <= 25600
+                  !isReadOnlyBlocked &&
+                  inputValue.trim() &&
+                  !isSubmitting &&
+                  inputValue.length <= MEMO_MAX_CONTENT_LENGTH
                     ? 'hover:scale-110 active:scale-95 opacity-100 drop-shadow-md cursor-pointer'
                     : 'opacity-40 grayscale cursor-not-allowed'
                 }`}
@@ -1138,9 +1248,9 @@ function MemoPageClient() {
                 按 <span className="font-semibold">Enter</span> 发布，
                 <span className="font-semibold">Shift + Enter</span> 换行
               </span>
-              {remainingQuota === 0 && (
+              {!rateLimit.exempt && remainingQuota === 0 && (
                 <span className="text-amber-600 dark:text-amber-400 font-medium">
-                  10 分钟内限发 2 条（冷却中）
+                  {rateLimit.windowMinutes} 分钟内限发 {rateLimit.count} 条（冷却中）
                 </span>
               )}
               {errorMessage && (
@@ -1152,16 +1262,19 @@ function MemoPageClient() {
             </div>
             <span
               className={`font-mono transition-colors duration-300 ${
-                inputValue.length >= 25600 ? 'text-red-500 dark:text-red-400 font-bold' : 'opacity-70'
+                inputValue.length >= MEMO_MAX_CONTENT_LENGTH ? 'text-red-500 dark:text-red-400 font-bold' : 'opacity-70'
               }`}
             >
-              {visibleLength} / 25600
+              {visibleLength} / {MEMO_MAX_CONTENT_LENGTH}
             </span>
           </div>
         </div>
 
         {/* 筛选与站内关键词过滤条 */}
-        <div className="w-full max-w-4xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div
+          ref={listTopRef}
+          className="w-full max-w-4xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 scroll-mt-4"
+        >
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
@@ -1238,8 +1351,9 @@ function MemoPageClient() {
               </p>
             </div>
           ) : (
-            <div className="flex flex-col gap-4">
-              {filteredMemos.map((memo) => {
+            <>
+              <div className="flex flex-col gap-4">
+              {paginatedMemos.map((memo) => {
                 const tagKey: MemoTag = memo.tag || 'chat';
                 const tagMeta = TAG_META[tagKey] || TAG_META.chat;
                 const displayName = memo.username || memo.user_id || '匿名用户';
@@ -1527,7 +1641,77 @@ function MemoPageClient() {
                   </div>
                 );
               })}
-            </div>
+              </div>
+
+              {/* 底部分页条（每页 40 条，圆形左右翻页按钮，最多显示 9 个数字页码 + ...） */}
+              {totalPages > 1 && (
+                <div className="mt-8 flex flex-col items-center gap-2.5 select-none">
+                  <nav
+                    aria-label="Memo 分页导航"
+                    className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => goToPage(currentPage - 1)}
+                      disabled={currentPage <= 1}
+                      aria-label="上一页"
+                      title="上一页"
+                      className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all ${
+                        currentPage <= 1
+                          ? 'border-gray-200 dark:border-gray-800 text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-[#1E232D] text-gray-700 dark:text-gray-200 hover:border-violet-400 hover:text-violet-600 dark:hover:border-violet-500 dark:hover:text-violet-300 shadow-sm cursor-pointer'
+                      }`}
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+
+                    {paginationItems.map((item, idx) =>
+                      item === 'ellipsis' ? (
+                        <span
+                          key={`ellipsis-${idx}`}
+                          className="w-8 h-9 flex items-center justify-center text-sm text-gray-400 dark:text-gray-500 font-medium"
+                        >
+                          ...
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => goToPage(item)}
+                          aria-current={item === currentPage ? 'page' : undefined}
+                          className={`min-w-[36px] h-9 px-2.5 rounded-full text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+                            item === currentPage
+                              ? 'bg-violet-600 text-white shadow-sm'
+                              : 'bg-white dark:bg-[#1E232D] text-gray-600 dark:text-gray-300 border border-gray-200/80 dark:border-gray-700/80 hover:border-violet-400 hover:text-violet-600 dark:hover:border-violet-500 dark:hover:text-violet-300'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      )
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => goToPage(currentPage + 1)}
+                      disabled={currentPage >= totalPages}
+                      aria-label="下一页"
+                      title="下一页"
+                      className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all ${
+                        currentPage >= totalPages
+                          ? 'border-gray-200 dark:border-gray-800 text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-[#1E232D] text-gray-700 dark:text-gray-200 hover:border-violet-400 hover:text-violet-600 dark:hover:border-violet-500 dark:hover:text-violet-300 shadow-sm cursor-pointer'
+                      }`}
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </nav>
+                  <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                    第 {currentPage} / {totalPages} 页 · 每页 {MEMO_PAGE_SIZE} 条 · 共{' '}
+                    {filteredMemos.length} 条
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </div>
 

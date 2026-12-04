@@ -27,6 +27,7 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  MessageSquareText,
   Settings,
   ShieldCheck,
   Users,
@@ -49,6 +50,7 @@ import {
   resolveGroups,
 } from '@/lib/user-groups';
 
+import MemoAdminConfig from '@/components/MemoAdminConfig';
 import PageLayout from '@/components/PageLayout';
 
 // 统一弹窗方法（必须在首次使用前定义）
@@ -2539,6 +2541,7 @@ function AdminPageClient() {
     userConfig: false,
     groupConfig: false,
     turnstileConfig: false,
+    memoConfig: false,
     videoSource: false,
     siteConfig: false,
   });
@@ -2721,6 +2724,26 @@ function AdminPageClient() {
                 onToggle={() => toggleTab('turnstileConfig')}
               >
                 <TurnstileConfigComponent
+                  config={config}
+                  refreshConfig={fetchConfig}
+                />
+              </CollapsibleTab>
+            )}
+
+            {/* Memo 管理配置标签（仅站长） */}
+            {role === 'owner' && (
+              <CollapsibleTab
+                title='Memo 管理'
+                icon={
+                  <MessageSquareText
+                    size={20}
+                    className='text-gray-600 dark:text-gray-400'
+                  />
+                }
+                isExpanded={expandedTabs.memoConfig}
+                onToggle={() => toggleTab('memoConfig')}
+              >
+                <MemoAdminConfig
                   config={config}
                   refreshConfig={fetchConfig}
                 />

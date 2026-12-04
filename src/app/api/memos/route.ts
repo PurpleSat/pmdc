@@ -5,9 +5,15 @@ import { z } from 'zod';
 import { logSecurityAudit } from '@/lib/audit-log';
 import { getVerifiedAuthUser } from '@/lib/auth-server';
 import { getClientIp } from '@/lib/client-ip';
+import { getConfig } from '@/lib/config';
 import { readLimitedJson } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 import { db } from '@/lib/db';
+import {
+  MEMO_MAX_CONTENT_LENGTH,
+  resolveMemoConfig,
+  resolveMemoRateLimitForRole,
+} from '@/lib/memo-config';
 import { stripMemoFormatting } from '@/lib/memo-format';
 import { rejectIfLocalStorageMode } from '@/lib/storage-mode';
 import { MemoReplyRef } from '@/lib/types';
@@ -21,7 +27,10 @@ const postSchema = z.object({
     .string()
     .trim()
     .min(1, '内容不能为空')
-    .max(25600, '内容超长，最多允许 25600 个字符'),
+    .max(
+      MEMO_MAX_CONTENT_LENGTH,
+      `内容超长，最多允许 ${MEMO_MAX_CONTENT_LENGTH} 个字符`
+    ),
   tag: TAG_ENUM.optional(),
   replyToId: z.number().int().positive().optional(),
 });
@@ -54,8 +63,18 @@ export async function GET(request: NextRequest) {
 
   try {
     const isAdmin = authUser.role === 'admin' || authUser.role === 'owner';
+    const config = authUser.config ?? (await getConfig());
+    const memoCfg = resolveMemoConfig(config);
+    const rateLimit = resolveMemoRateLimitForRole(memoCfg, authUser.role);
     const memos = await db.getMemos(authUser.username, isAdmin);
-    return NextResponse.json({ memos, isAdmin, currentRole: authUser.role });
+    return NextResponse.json({
+      memos,
+      isAdmin,
+      currentRole: authUser.role,
+      maxMemos: memoCfg.MaxMemos,
+      readOnlyForUsers: memoCfg.ReadOnlyForUsers,
+      rateLimit,
+    });
   } catch (error) {
     console.error('获取便签失败:', error);
     return NextResponse.json({ error: '获取失败' }, { status: 500 });
@@ -75,7 +94,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const parsedBody = await readLimitedJson(request, 50 * 1024);
+    // 35,000 个中文 UTF-8 字符约 105 KB，这里放宽至 128 KB 防止合法长留言触发 413
+    const parsedBody = await readLimitedJson(request, 128 * 1024);
     if (!parsedBody.ok) {
       return NextResponse.json(
         { error: parsedBody.error },
@@ -122,10 +142,23 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const config = authUser.config ?? (await getConfig());
+    const memoCfg = resolveMemoConfig(config);
+
+    if (memoCfg.ReadOnlyForUsers && role === 'user') {
+      return NextResponse.json(
+        { error: '当前处于只读维护模式，暂仅允许站长与管理员发布留言' },
+        { status: 403 }
+      );
+    }
+
+    const rateLimit = resolveMemoRateLimitForRole(memoCfg, role);
     const memo = await db.addMemo(authUser.username, content, {
       role,
       tag: tag || 'chat',
       reply_to: replyTo,
+      maxMemos: memoCfg.MaxMemos,
+      rateLimit,
     });
     return NextResponse.json({ success: true, memo });
   } catch (error: any) {
@@ -134,7 +167,7 @@ export async function POST(request: NextRequest) {
     const isRateLimited = error?.message?.includes('频繁') || error?.status === 429;
     if (isRateLimited) {
       return NextResponse.json(
-        { error: '发布过于频繁，10 分钟内最多只能发布 2 条留言。' },
+        { error: error?.message || '发布过于频繁，请稍后再试。' },
         { status: 429 }
       );
     }

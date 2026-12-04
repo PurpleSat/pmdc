@@ -28,6 +28,22 @@ export interface InviteCodeItem {
   note?: string;
 }
 
+/** Memo 留言板管理配置（仅站长可查看与管理） */
+export interface MemoConfig {
+  /** 留言总条数上限（默认 500，范围 50~5000） */
+  MaxMemos: number;
+  /** 普通用户频控时间窗口（分钟，0 表示不限制） */
+  UserRateLimitWindowMinutes: number;
+  /** 普通用户时间窗口内允许发布条数（0 表示不限制） */
+  UserRateLimitCount: number;
+  /** 管理员频控时间窗口（分钟，0 表示不限制） */
+  AdminRateLimitWindowMinutes: number;
+  /** 管理员时间窗口内允许发布条数（0 表示不限制） */
+  AdminRateLimitCount: number;
+  /** 临时暂停普通用户发布留言（只读维护开关；站长与管理员不受限） */
+  ReadOnlyForUsers: boolean;
+}
+
 /** Cloudflare Turnstile 人机验证配置（仅站长可查看与管理） */
 export interface TurnstileConfig {
   /** 是否启用 Cloudflare Turnstile 人机验证总开关 */
@@ -89,6 +105,10 @@ export interface AdminConfig {
    * Cloudflare Turnstile 人机验证配置（仅站长可查看与管理）。
    */
   TurnstileConfig?: TurnstileConfig;
+  /**
+   * Memo 留言板管理配置（仅站长可查看与管理）。
+   */
+  MemoConfig?: MemoConfig;
   SourceConfig: {
     key: string;
     name: string;
