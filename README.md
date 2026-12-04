@@ -15,7 +15,7 @@
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
 ![HLS](https://img.shields.io/badge/HLS-1.7.3-8A2BE2)
 ![Artplayer](https://img.shields.io/badge/Artplayer-5.4.0-RED)
-![Version](https://img.shields.io/badge/Version-v9-red)
+![Version](https://img.shields.io/badge/Version-v12-red)
 ![Github](https://img.shields.io/badge/github-PurpleSat-8A2BE2?logo=github)
 
 </div>
@@ -166,11 +166,6 @@ PurpleMoon 支持标准的苹果 CMS V10 API 格式。
 
 ## 更新记录
 
-- **安全与稳定性修补（全面审计优化）**：
-  - **SSRF / 请求体 / 鉴权加固**：出站 `safeFetch` 增加 DNS 解析结果 IP 固定（防止 DNS Rebinding TOCTOU）；`readLimitedJson` 改为流式 UTF-8 字节限流防止分块超大包 OOM；`/api/auth/refresh` 补齐 5 秒按用户冷却；后台建号统一使用 `trim()` 后用户名；Redis 注册增加大小写无关原子占位锁 `u_lc:<name>`；CSRF 校验在启用 `TRUST_*` 代理标记时兼容 `X-Forwarded-Host`。
-  - **公网开放注册多租户加固**：`src/middleware.ts` 为每次页面请求生成加密级 `nonce` 下发动态 `Content-Security-Policy`（彻底移除 `script-src 'unsafe-inline'`，并补充 `frame-ancestors 'self'` 与 `form-action 'self'`）；`/api/search*`、`/api/detail`、`/api/release-calendar`、`/api/source-browser/*` 全面接入基于 Redis 的分布式滑动窗口限流；登录、注册、登出与所有 `/api/admin/*` 操作统一输出 `[AUDIT] {...}` 结构化 JSON 安全审计日志。
-  - **逻辑与性能优化**：修复多源搜索 Single-Flight 共享中止信号污染问题；修复 Cron 轮转游标单用户超限饥饿并新增 Redis 分布式锁；修复剧集解析截断 `.m3u8` 查询参数与去重标题错位，补全下游非 2xx 响应体释放；缓存 HMAC `CryptoKey`；压缩 `favicon.ico`（369 KB -> 8 KB）与 `logo.png`（369 KB -> 19 KB）；`DownloadPanel` 改为客户端按需懒加载并开启 `reactStrictMode: true`、移除移动端缩放禁用。
-  - **依赖与 CI 说明**：已将 `pnpm-workspace.yaml` 中的 `minimatch` 覆盖收窄为 `"minimatch@>=7.4.0": "^11.0.10"`，CI `pnpm audit` 升级为 `high+` 阻断；**源码构建前请先执行 `pnpm install` 刷新 `pnpm-lock.yaml`**。后续版本建议择机将停更的 `next-pwa@5.6.0` 迁移至 `@serwist/next` 并升级 `typescript`、`eslint` 与 `jest`。
 - 更多历史更新说明见 PM 更新日志
 
 ## Roadmap

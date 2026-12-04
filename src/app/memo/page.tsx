@@ -59,19 +59,19 @@ const TAG_META: Record<
       'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900',
   },
   recommend: {
-    label: '推剧',
+    label: '长文',
     pillClass:
       'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
     activeClass: 'bg-emerald-600 text-white',
   },
   request: {
-    label: '求片',
+    label: '精选',
     pillClass:
       'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
     activeClass: 'bg-violet-600 text-white',
   },
   bug: {
-    label: '报错',
+    label: '公告',
     pillClass:
       'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
     activeClass: 'bg-amber-600 text-white',
@@ -83,7 +83,7 @@ const TAG_ORDER: MemoTag[] = ['chat', 'recommend', 'request', 'bug'];
 const REACTION_LIST: Array<{ key: MemoReactionKey; emoji: string; label: string }> = [
   { key: 'like', emoji: '👍', label: '赞同' },
   { key: 'fire', emoji: '🔥', label: '热门' },
-  { key: 'movie', emoji: '🎬', label: '想看' },
+  { key: 'movie', emoji: '😍', label: '想看' },
 ];
 
 const AVATAR_PALETTES = [
@@ -963,12 +963,12 @@ function MemoPageClient() {
                   className="flex-1 max-h-[160px] bg-transparent border-0 focus:ring-0 focus:border-transparent outline-none resize-none py-2 px-1 text-base text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
                   placeholder={
                     selectedTag === 'request'
-                      ? '写下想看的片名 / 年份，站长看到后会补源...'
+                      ? '写长文'
                       : selectedTag === 'bug'
-                        ? '描述问题影片或线路，方便站长快速定位...'
+                        ? '发布精选'
                         : selectedTag === 'recommend'
-                          ? '推荐一部好剧，粘贴本站 /play 链接可生成影片卡片...'
-                          : '想说点儿啥？留个言...'
+                          ? '来条公告'
+                          : 'Write Chat...'
                   }
                   value={inputValue}
                   onChange={(e) => {
