@@ -189,7 +189,7 @@ function ReleaseCalendarClient() {
                   onChange={(e) => { setFilters(prev => ({ ...prev, type: e.target.value as any })); }}
                   className="shrink-0 px-3 py-1.5 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-full border-none focus:ring-2 focus:ring-blue-500 outline-none appearance-none cursor-pointer"
                 >
-                  <option value="">全部类型</option>
+                  <option value="">类型</option>
                   {data?.filters.types.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </select>
 
@@ -198,7 +198,7 @@ function ReleaseCalendarClient() {
                   onChange={(e) => { setFilters(prev => ({ ...prev, region: e.target.value })); }}
                   className="shrink-0 px-3 py-1.5 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-full border-none focus:ring-2 focus:ring-blue-500 outline-none appearance-none cursor-pointer"
                 >
-                  <option value="">全球地区</option>
+                  <option value="">地区</option>
                   {data?.filters.regions.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </select>
 
@@ -207,7 +207,7 @@ function ReleaseCalendarClient() {
                   onChange={(e) => { setFilters(prev => ({ ...prev, genre: e.target.value })); }}
                   className="shrink-0 px-3 py-1.5 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-full border-none focus:ring-2 focus:ring-blue-500 outline-none appearance-none cursor-pointer"
                 >
-                  <option value="">全部题材</option>
+                  <option value="">题材</option>
                   {data?.filters.genres.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}
                 </select>
 
