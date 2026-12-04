@@ -91,7 +91,7 @@ const TAG_ORDER: MemoTag[] = ['chat', 'recommend', 'request', 'bug'];
 const REACTION_LIST: Array<{ key: MemoReactionKey; emoji: string; label: string }> = [
   { key: 'like', emoji: '👍', label: '赞同' },
   { key: 'fire', emoji: '🔥', label: '热门' },
-  { key: 'movie', emoji: '🎬', label: '想看' },
+  { key: 'movie', emoji: '😍', label: '想看' },
 ];
 
 const AVATAR_PALETTES = [
