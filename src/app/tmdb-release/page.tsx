@@ -174,7 +174,7 @@ function ReleaseCalendarClient() {
                 <div className="p-1.5 bg-blue-50 dark:bg-blue-900/30 rounded-lg">
                   <Calendar className="w-5 h-5 text-blue-500" />
                 </div>
-                <h1 className="text-xl font-bold text-gray-900 dark:text-white tracking-tight">TMDB-Calendar</h1>
+                <h1 className="text-xl font-bold text-gray-900 dark:text-white tracking-tight">Release</h1>
                 {data && (
                   <span className="px-2 py-0.5 ml-1 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded-full">
                     {data.total} 部作品
