@@ -1125,7 +1125,7 @@ function MemoPageClient() {
             <div className="text-center py-20">
               <span className="text-5xl mb-3 block opacity-30 grayscale filter">📝</span>
               <p className="text-gray-500 dark:text-gray-400 text-base font-medium">
-                {memos.length === 0 ? '给紫月留言' : '当前筛选条件下暂无留言'}
+                {memos.length === 0 ? 'Write Chat' : '当前筛选条件下暂无Write Chat'}
               </p>
             </div>
           ) : (
