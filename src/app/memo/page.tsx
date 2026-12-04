@@ -963,11 +963,11 @@ function MemoPageClient() {
                   className="flex-1 max-h-[160px] bg-transparent border-0 focus:ring-0 focus:border-transparent outline-none resize-none py-2 px-1 text-base text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700 [&::-webkit-scrollbar-thumb]:rounded-full"
                   placeholder={
                     selectedTag === 'request'
-                      ? '写长文'
+                      ? '发布精选'
                       : selectedTag === 'bug'
-                        ? '发布精选'
+                        ? '来条公告'
                         : selectedTag === 'recommend'
-                          ? '来条公告'
+                          ? '整条长文'
                           : 'Write Chat...'
                   }
                   value={inputValue}
