@@ -7,7 +7,8 @@ export interface SkipConfig {
   outro_time: number;
 }
 
-export type MemoTag = 'chat' | 'recommend' | 'request' | 'bug';
+export type MemoTag = 'chat' | 'recommend' | 'request' | 'bug' | 'favorite';
+export type MemoTagLabels = Record<MemoTag, string>;
 export type MemoStatus = 'resolved' | 'fulfilled';
 export type MemoReactionKey = 'like' | 'fire' | 'movie';
 
@@ -33,6 +34,8 @@ export interface UpdateMemoPatch {
   pinned?: boolean;
   status?: MemoStatus | null;
   toggleReaction?: MemoReactionKey;
+  content?: string;
+  tag?: MemoTag;
 }
 
 // 便利贴数据结构（全员共享模式）
@@ -43,6 +46,7 @@ export interface Memo {
   role?: 'owner' | 'admin' | 'user'; // 发布者角色（服务端写入，前端展示身份徽章）
   content: string;      // Memo 内容
   created_at: number;   // 创建时间戳
+  updated_at?: number;  // 站长编辑时间戳
   tag?: MemoTag;        // 分类标签（闲聊 / 推剧 / 求片 / 报错）
   pinned?: boolean;     // 管理员置顶标记
   status?: MemoStatus | null; // 处理状态（已补源 / 已修复）
@@ -147,7 +151,8 @@ export interface IStorage {
     userName: string,
     memoId: number,
     patch: UpdateMemoPatch,
-    isAdmin?: boolean
+    isAdmin?: boolean,
+    isOwner?: boolean
   ): Promise<Memo | null>;
   deleteMemo(userName: string, memoId: number, isAdmin?: boolean): Promise<boolean>;
   trimMemos?(maxMemos: number): Promise<number>;

@@ -5,12 +5,19 @@ import Swal from 'sweetalert2';
 
 import { AdminConfig, MemoConfig } from '@/lib/admin.types';
 import {
+  DEFAULT_MEMO_TAG_LABELS,
   MEMO_MAX_CONTENT_LENGTH,
+  MEMO_MAX_PAGE_SIZE,
   MEMO_MAX_TOTAL_LIMIT,
+  MEMO_MIN_PAGE_SIZE,
   MEMO_MIN_TOTAL_LIMIT,
   MEMO_PAGE_SIZE,
+  MEMO_TAG_KEYS,
+  MEMO_TAG_LABEL_MAX_LENGTH,
   resolveMemoConfig,
+  resolveMemoTagLabels,
 } from '@/lib/memo-config';
+import { MemoTag, MemoTagLabels } from '@/lib/types';
 
 interface MemoAdminConfigProps {
   config: AdminConfig | null;
@@ -22,14 +29,19 @@ export default function MemoAdminConfig({
   refreshConfig,
 }: MemoAdminConfigProps) {
   const [form, setForm] = useState<MemoConfig>(() => resolveMemoConfig(config));
+  const [tagLabels, setTagLabels] = useState<MemoTagLabels>(() =>
+    resolveMemoTagLabels(config?.MemoConfig?.TagLabels)
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setForm(resolveMemoConfig(config));
+    const resolved = resolveMemoConfig(config);
+    setForm(resolved);
+    setTagLabels(resolveMemoTagLabels(resolved.TagLabels));
   }, [config]);
 
   const handleNumberChange = (
-    key: Exclude<keyof MemoConfig, 'ReadOnlyForUsers'>,
+    key: Exclude<keyof MemoConfig, 'ReadOnlyForUsers' | 'TagLabels'>,
     raw: string
   ) => {
     const parsed = Number.parseInt(raw, 10);
@@ -37,6 +49,17 @@ export default function MemoAdminConfig({
       ...prev,
       [key]: Number.isFinite(parsed) ? parsed : 0,
     }));
+  };
+
+  const handleTagLabelChange = (tagKey: MemoTag, value: string) => {
+    setTagLabels((prev) => ({
+      ...prev,
+      [tagKey]: value,
+    }));
+  };
+
+  const handleResetTagLabels = () => {
+    setTagLabels({ ...DEFAULT_MEMO_TAG_LABELS });
   };
 
   const handleSave = async () => {
@@ -52,12 +75,50 @@ export default function MemoAdminConfig({
       return;
     }
 
+    const currentPageSize = form.PageSize ?? MEMO_PAGE_SIZE;
+    if (
+      currentPageSize < MEMO_MIN_PAGE_SIZE ||
+      currentPageSize > MEMO_MAX_PAGE_SIZE
+    ) {
+      await Swal.fire({
+        icon: 'error',
+        title: '参数超出范围',
+        text: `每页显示条数需在 ${MEMO_MIN_PAGE_SIZE} ~ ${MEMO_MAX_PAGE_SIZE} 之间`,
+      });
+      return;
+    }
+
+    const cleanedTags: MemoTagLabels = { ...DEFAULT_MEMO_TAG_LABELS };
+    for (const key of MEMO_TAG_KEYS) {
+      const trimmed = (tagLabels[key] || '').trim();
+      if (!trimmed) {
+        await Swal.fire({
+          icon: 'error',
+          title: '分类标签名称不能为空',
+          text: `请为默认分类「${DEFAULT_MEMO_TAG_LABELS[key]}」填写 1~${MEMO_TAG_LABEL_MAX_LENGTH} 字名称`,
+        });
+        return;
+      }
+      if (trimmed.length > MEMO_TAG_LABEL_MAX_LENGTH) {
+        await Swal.fire({
+          icon: 'error',
+          title: '分类标签名称过长',
+          text: `分类「${trimmed}」最多支持 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`,
+        });
+        return;
+      }
+      cleanedTags[key] = trimmed;
+    }
+
     setSaving(true);
     try {
       const res = await fetch('/api/admin/memo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          TagLabels: cleanedTags,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -71,7 +132,7 @@ export default function MemoAdminConfig({
       await Swal.fire({
         icon: 'success',
         title: '保存成功',
-        text: `Memo 管理配置已更新${trimmedMsg}`,
+        text: `Write Chat 管理配置已更新${trimmedMsg}`,
         timer: 2200,
         showConfirmButton: false,
       });
@@ -80,7 +141,7 @@ export default function MemoAdminConfig({
       await Swal.fire({
         icon: 'error',
         title: '保存失败',
-        text: err instanceof Error ? err.message : '保存 Memo 配置失败',
+        text: err instanceof Error ? err.message : '保存 Write Chat 配置失败',
       });
     } finally {
       setSaving(false);
@@ -90,16 +151,16 @@ export default function MemoAdminConfig({
   return (
     <div className='space-y-6'>
       <div className='rounded-lg border border-violet-200/70 dark:border-violet-800/50 bg-violet-50/50 dark:bg-violet-950/20 p-3.5 text-xs text-violet-800 dark:text-violet-200 leading-relaxed'>
-        站长账号始终不受发帖频率限制与只读维护模式影响。单条内容上限当前为{' '}
+        站长账号始终不受发帖频率限制与只读维护模式影响，且可编辑任意已发布的 Write Chat 正文与分类。单条内容上限当前为{' '}
         <span className='font-semibold'>{MEMO_MAX_CONTENT_LENGTH}</span> 字，前台按{' '}
-        <span className='font-semibold'>{MEMO_PAGE_SIZE}</span> 条/页分页展示，置顶记录在达到总条数上限时受保护不会被自动淘汰。
+        <span className='font-semibold'>{form.PageSize ?? MEMO_PAGE_SIZE}</span> 条/页分页展示（支持 {MEMO_MIN_PAGE_SIZE}~{MEMO_MAX_PAGE_SIZE} 条自定义），置顶记录在达到总条数上限时受保护不会被自动淘汰。
       </div>
 
-      {/* 总条数上限 */}
-      <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
+      {/* 总条数上限、每页显示条数 & 只读维护模式 */}
+      <div className='grid grid-cols-1 md:grid-cols-3 gap-4'>
         <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40'>
           <label className='block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1'>
-            Memo 总条数上限
+            Write Chat 总条数上限
           </label>
           <p className='text-xs text-gray-500 dark:text-gray-400 mb-3'>
             默认 500 条，允许范围 {MEMO_MIN_TOTAL_LIMIT} ~ {MEMO_MAX_TOTAL_LIMIT}
@@ -115,7 +176,24 @@ export default function MemoAdminConfig({
           />
         </div>
 
-        {/* 只读维护模式 */}
+        <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40'>
+          <label className='block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1'>
+            每页显示条数
+          </label>
+          <p className='text-xs text-gray-500 dark:text-gray-400 mb-3'>
+            默认 {MEMO_PAGE_SIZE} 条/页，支持自定义 {MEMO_MIN_PAGE_SIZE} ~{' '}
+            {MEMO_MAX_PAGE_SIZE} 条，超出后在底部自动分页。
+          </p>
+          <input
+            type='number'
+            min={MEMO_MIN_PAGE_SIZE}
+            max={MEMO_MAX_PAGE_SIZE}
+            value={form.PageSize ?? MEMO_PAGE_SIZE}
+            onChange={(e) => handleNumberChange('PageSize', e.target.value)}
+            className='w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-violet-500'
+          />
+        </div>
+
         <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40 flex flex-col justify-between'>
           <div>
             <div className='flex items-center justify-between gap-2 mb-1'>
@@ -146,7 +224,7 @@ export default function MemoAdminConfig({
               </button>
             </div>
             <p className='text-xs text-gray-500 dark:text-gray-400'>
-              开启后，普通用户仅可浏览和查看，无法发布新内容；站长与管理员仍可正常发布公告或回复。
+              开启后，普通用户仅可浏览和查看，无法发布新的 Write Chat；站长与管理员仍可正常发布公告或回复。
             </p>
           </div>
           <div className='mt-3 text-xs font-medium'>
@@ -161,6 +239,46 @@ export default function MemoAdminConfig({
               </span>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* 分类标签名称自定义 */}
+      <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40 space-y-3'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div>
+            <h4 className='text-sm font-medium text-gray-800 dark:text-gray-200'>
+              Write Chat 分类标签名称
+            </h4>
+            <p className='text-xs text-gray-500 dark:text-gray-400 mt-0.5'>
+              支持自定义 5 个分类的显示名称（1~{MEMO_TAG_LABEL_MAX_LENGTH}{' '}
+              字）。保存后，已发布在对应分类下的所有 Write Chat 将自动同步显示新名称。
+            </p>
+          </div>
+          <button
+            type='button'
+            onClick={handleResetTagLabels}
+            className='px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer'
+          >
+            恢复默认名称
+          </button>
+        </div>
+
+        <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3'>
+          {MEMO_TAG_KEYS.map((tagKey, idx) => (
+            <div key={tagKey}>
+              <label className='block text-xs text-gray-600 dark:text-gray-400 mb-1'>
+                分类 {idx + 1}（默认：{DEFAULT_MEMO_TAG_LABELS[tagKey]}）
+              </label>
+              <input
+                type='text'
+                maxLength={MEMO_TAG_LABEL_MAX_LENGTH}
+                value={tagLabels[tagKey]}
+                onChange={(e) => handleTagLabelChange(tagKey, e.target.value)}
+                placeholder={DEFAULT_MEMO_TAG_LABELS[tagKey]}
+                className='w-full px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-violet-500'
+              />
+            </div>
+          ))}
         </div>
       </div>
 
@@ -280,7 +398,7 @@ export default function MemoAdminConfig({
           onClick={handleSave}
           className='px-4 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-medium rounded-md transition-colors cursor-pointer'
         >
-          {saving ? '保存中...' : '保存 Memo 配置'}
+          {saving ? '保存中...' : '保存 Write Chat 配置'}
         </button>
       </div>
     </div>

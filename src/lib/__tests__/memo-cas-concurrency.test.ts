@@ -144,4 +144,46 @@ describe('Memo Redis Lua CAS 并发写回与防串改验证', () => {
     const target = stored.find((m) => m.id === 20005);
     expect(target.reactions.fire).toHaveLength(6);
   });
+
+  test('站长可编辑正文与分类标签（含 favorite），非站长被拒且编辑保留原点赞与创建时间', async () => {
+    const targetId = 40001;
+    const { storage, mockClient } = createStorageWithMock([
+      {
+        id: targetId,
+        username: 'alice',
+        content: '原始内容',
+        created_at: 1760000000000,
+        tag: 'chat',
+        pinned: true,
+        reactions: { like: ['alice', 'bob'] },
+      },
+    ]);
+
+    // 管理员（非站长）尝试编辑正文或标签必须被拒
+    await expect(
+      storage.updateMemo('adm', targetId, { content: '越权篡改' }, true, false)
+    ).rejects.toThrow('仅站长可编辑');
+    await expect(
+      storage.updateMemo('adm', targetId, { tag: 'favorite' }, true, false)
+    ).rejects.toThrow('仅站长可编辑');
+
+    // 站长编辑正文与分类标签（改为 favorite）
+    const edited = await storage.updateMemo(
+      'owner',
+      targetId,
+      { content: '**已修改内容**', tag: 'favorite' },
+      true,
+      true
+    );
+    expect(edited).not.toBeNull();
+    expect(edited?.content).toBe('**已修改内容**');
+    expect(edited?.tag).toBe('favorite');
+    expect(edited?.created_at).toBe(1760000000000);
+    expect(typeof edited?.updated_at).toBe('number');
+    expect(edited?.pinned).toBe(true);
+    expect(edited?.reaction_counts).toEqual({ like: 2 });
+
+    const stored = JSON.parse(mockClient.list[0]);
+    expect(stored.reactions.like).toEqual(['alice', 'bob']);
+  });
 });

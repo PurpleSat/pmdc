@@ -16,6 +16,7 @@ import {
   Italic,
   Maximize2,
   Palette,
+  Pencil,
   Pin,
   Reply,
   Search,
@@ -38,10 +39,15 @@ import React, {
 
 import {
   buildPaginationItems,
+  DEFAULT_MEMO_TAG_LABELS,
   EffectiveMemoRateLimit,
   MEMO_DEFAULT_MAX_TOTAL,
   MEMO_MAX_CONTENT_LENGTH,
+  MEMO_MAX_PAGE_SIZE,
+  MEMO_MIN_PAGE_SIZE,
   MEMO_PAGE_SIZE,
+  MEMO_TAG_KEYS,
+  resolveMemoTagLabels,
 } from '@/lib/memo-config';
 import {
   MemoFontColor,
@@ -51,7 +57,13 @@ import {
   serializeEditorDomToMemo,
   stripMemoFormatting,
 } from '@/lib/memo-format';
-import { Memo, MemoReactionKey, MemoStatus, MemoTag } from '@/lib/types';
+import {
+  Memo,
+  MemoReactionKey,
+  MemoStatus,
+  MemoTag,
+  MemoTagLabels,
+} from '@/lib/types';
 
 import PageLayout from '@/components/PageLayout';
 
@@ -84,9 +96,15 @@ const TAG_META: Record<
       'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
     activeClass: 'bg-amber-600 text-white',
   },
+  favorite: {
+    label: '收藏',
+    pillClass:
+      'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+    activeClass: 'bg-rose-600 text-white',
+  },
 };
 
-const TAG_ORDER: MemoTag[] = ['chat', 'recommend', 'request', 'bug'];
+const TAG_ORDER: MemoTag[] = [...MEMO_TAG_KEYS];
 
 const REACTION_LIST: Array<{ key: MemoReactionKey; emoji: string; label: string }> = [
   { key: 'like', emoji: '👍', label: '赞同' },
@@ -202,6 +220,69 @@ function MemoRichText({ content }: { content: string }) {
   return <>{renderFormatNodes(nodes)}</>;
 }
 
+/** 将安全轻标记语法树无损还原为所见即所得 DOM（纯 DOM 节点创建，绝不使用 innerHTML） */
+function appendFormatNodesToDom(
+  nodes: MemoFormatNode[],
+  parent: Node,
+  doc: Document
+): void {
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      const parts = node.text.split('\n');
+      parts.forEach((part, idx) => {
+        if (idx > 0) {
+          parent.appendChild(doc.createElement('br'));
+        }
+        if (part.length > 0) {
+          parent.appendChild(doc.createTextNode(part));
+        }
+      });
+      continue;
+    }
+
+    let elem: HTMLElement;
+    switch (node.type) {
+      case 'bold':
+        elem = doc.createElement('strong');
+        elem.className = 'font-bold text-gray-900 dark:text-gray-100';
+        break;
+      case 'italic':
+        elem = doc.createElement('em');
+        elem.className = 'italic';
+        break;
+      case 'underline':
+        elem = doc.createElement('u');
+        elem.className = 'underline underline-offset-2';
+        break;
+      case 'strike':
+        elem = doc.createElement('s');
+        elem.className = 'line-through opacity-75';
+        break;
+      case 'size':
+        elem = doc.createElement('span');
+        elem.setAttribute('data-memo-size', node.size);
+        elem.className = FONT_SIZE_CLASS[node.size];
+        break;
+      case 'color':
+        elem = doc.createElement('span');
+        elem.setAttribute('data-memo-color', node.color);
+        elem.className = FONT_COLOR_CLASS[node.color];
+        break;
+    }
+    appendFormatNodesToDom(node.children, elem, doc);
+    parent.appendChild(elem);
+  }
+}
+
+function populateEditorDomFromMemo(el: HTMLDivElement, content: string): void {
+  while (el.firstChild) {
+    el.removeChild(el.firstChild);
+  }
+  const frag = el.ownerDocument.createDocumentFragment();
+  appendFormatNodesToDom(parseMemoFormat(content), frag, el.ownerDocument);
+  el.appendChild(frag);
+}
+
 function getAvatarClass(name?: string): string {
   if (!name) return AVATAR_PALETTES[0];
   let hash = 0;
@@ -295,7 +376,12 @@ function extractInternalPlayLinks(
 function MemoPageClient() {
   const [memos, setMemos] = useState<Memo[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
+  const [tagLabels, setTagLabels] = useState<MemoTagLabels>(() => ({
+    ...DEFAULT_MEMO_TAG_LABELS,
+  }));
   const [maxMemos, setMaxMemos] = useState(MEMO_DEFAULT_MAX_TOTAL);
+  const [pageSize, setPageSize] = useState(MEMO_PAGE_SIZE);
   const [readOnlyForUsers, setReadOnlyForUsers] = useState(false);
   const [rateLimit, setRateLimit] = useState<EffectiveMemoRateLimit>({
     exempt: false,
@@ -316,6 +402,22 @@ function MemoPageClient() {
   const [activeFontColor, setActiveFontColor] =
     useState<MemoFontColor>('default');
   const [readingMemoId, setReadingMemoId] = useState<number | null>(null);
+  const [editingMemo, setEditingMemo] = useState<Memo | null>(null);
+  const [editTag, setEditTag] = useState<MemoTag>('chat');
+  const [editValue, setEditValue] = useState('');
+  const [editVisibleLength, setEditVisibleLength] = useState(0);
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editActiveMarks, setEditActiveMarks] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+  });
+  const [editActiveFontSize, setEditActiveFontSize] =
+    useState<MemoFontSize>('base');
+  const [editActiveFontColor, setEditActiveFontColor] =
+    useState<MemoFontColor>('default');
   const [replyTarget, setReplyTarget] = useState<Memo | null>(null);
   const [filterTag, setFilterTag] = useState<MemoTag | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -338,6 +440,7 @@ function MemoPageClient() {
   } | null>(null);
 
   const editorRef = useRef<HTMLDivElement>(null);
+  const editEditorRef = useRef<HTMLDivElement>(null);
   const listTopRef = useRef<HTMLDivElement>(null);
   const maxMemosRef = useRef(MEMO_DEFAULT_MAX_TOTAL);
   const currentPageRef = useRef(1);
@@ -377,9 +480,22 @@ function MemoPageClient() {
         if (typeof data.isAdmin === 'boolean') {
           setIsAdmin(data.isAdmin);
         }
+        if (typeof data.isOwner === 'boolean') {
+          setIsOwner(data.isOwner);
+        }
+        if (data.tagLabels && typeof data.tagLabels === 'object') {
+          setTagLabels(resolveMemoTagLabels(data.tagLabels));
+        }
         if (typeof data.maxMemos === 'number' && data.maxMemos > 0) {
           setMaxMemos(data.maxMemos);
           maxMemosRef.current = data.maxMemos;
+        }
+        if (typeof data.pageSize === 'number' && Number.isFinite(data.pageSize)) {
+          const clampedPageSize = Math.min(
+            Math.max(Math.floor(data.pageSize), MEMO_MIN_PAGE_SIZE),
+            MEMO_MAX_PAGE_SIZE
+          );
+          setPageSize(clampedPageSize);
         }
         if (typeof data.readOnlyForUsers === 'boolean') {
           setReadOnlyForUsers(data.readOnlyForUsers);
@@ -578,7 +694,7 @@ function MemoPageClient() {
     });
   }, [memos, filterTag, searchQuery]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredMemos.length / MEMO_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredMemos.length / pageSize));
 
   // 切换标签或搜索词时回到第 1 页
   useEffect(() => {
@@ -591,9 +707,9 @@ function MemoPageClient() {
   }, [totalPages]);
 
   const paginatedMemos = useMemo(() => {
-    const start = (currentPage - 1) * MEMO_PAGE_SIZE;
-    return filteredMemos.slice(start, start + MEMO_PAGE_SIZE);
-  }, [filteredMemos, currentPage]);
+    const start = (currentPage - 1) * pageSize;
+    return filteredMemos.slice(start, start + pageSize);
+  }, [filteredMemos, currentPage, pageSize]);
 
   const paginationItems = useMemo(
     () => buildPaginationItems(currentPage, totalPages),
@@ -776,6 +892,231 @@ function MemoPageClient() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [readingMemoId]);
+
+  const getTagLabel = useCallback(
+    (tagKey: MemoTag) =>
+      tagLabels[tagKey] || TAG_META[tagKey]?.label || TAG_META.chat.label,
+    [tagLabels]
+  );
+
+  /** 同步编辑弹窗内的 contentEditable DOM */
+  const syncEditEditorContent = useCallback(() => {
+    const el = editEditorRef.current;
+    if (!el) return;
+    const serialized = serializeEditorDomToMemo(el);
+    const plain = (el.innerText || '').replace(/\u200B/g, '').replace(/\n$/, '');
+    setEditValue(serialized);
+    setEditVisibleLength(plain.length);
+  }, []);
+
+  const syncEditToolbarState = useCallback(() => {
+    const el = editEditorRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) return;
+
+    try {
+      setEditActiveMarks({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline'),
+        strike: document.queryCommandState('strikeThrough'),
+      });
+    } catch {
+      // 忽略部分浏览器不支持的查询
+    }
+
+    let cur: Node | null = sel.anchorNode;
+    let foundSize: MemoFontSize = 'base';
+    let foundColor: MemoFontColor = 'default';
+    while (cur && cur !== el) {
+      if (cur.nodeType === 1) {
+        const elem = cur as HTMLElement;
+        const sz = elem.getAttribute('data-memo-size') as MemoFontSize | null;
+        if (sz && foundSize === 'base') foundSize = sz;
+        const cl = elem.getAttribute('data-memo-color') as MemoFontColor | null;
+        if (cl && foundColor === 'default') foundColor = cl;
+      }
+      cur = cur.parentNode;
+    }
+    setEditActiveFontSize(foundSize);
+    setEditActiveFontColor(foundColor);
+  }, []);
+
+  const ensureSelectionInEditEditor = useCallback((): Range | null => {
+    const el = editEditorRef.current;
+    if (!el || typeof window === 'undefined') return null;
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return null;
+    if (sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      return sel.getRangeAt(0);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return range;
+  }, []);
+
+  const execEditBasicFormat = useCallback(
+    (command: 'bold' | 'italic' | 'underline' | 'strikeThrough') => {
+      ensureSelectionInEditEditor();
+      document.execCommand(command, false);
+      if (editError) setEditError(null);
+      syncEditEditorContent();
+      syncEditToolbarState();
+    },
+    [ensureSelectionInEditEditor, editError, syncEditEditorContent, syncEditToolbarState]
+  );
+
+  const applyEditInlineStyleSpan = useCallback(
+    (
+      attrName: 'data-memo-size' | 'data-memo-color',
+      attrValue: string,
+      className: string,
+      isReset: boolean
+    ) => {
+      const range = ensureSelectionInEditEditor();
+      const sel = window.getSelection();
+      if (!range || !sel) return;
+
+      const unwrapSameAttr = (container: DocumentFragment) => {
+        const nested = Array.from(container.querySelectorAll(`[${attrName}]`));
+        for (const node of nested) {
+          const parent = node.parentNode;
+          if (!parent) continue;
+          while (node.firstChild) {
+            parent.insertBefore(node.firstChild, node);
+          }
+          parent.removeChild(node);
+        }
+      };
+
+      if (!range.collapsed) {
+        const frag = range.extractContents();
+        unwrapSameAttr(frag);
+        if (isReset) {
+          const firstChild = frag.firstChild;
+          const lastChild = frag.lastChild;
+          range.insertNode(frag);
+          if (firstChild && lastChild) {
+            const nextRange = document.createRange();
+            nextRange.setStartBefore(firstChild);
+            nextRange.setEndAfter(lastChild);
+            sel.removeAllRanges();
+            sel.addRange(nextRange);
+          }
+        } else {
+          const span = document.createElement('span');
+          span.setAttribute(attrName, attrValue);
+          span.className = className;
+          span.appendChild(frag);
+          range.insertNode(span);
+          const nextRange = document.createRange();
+          nextRange.selectNodeContents(span);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+      } else if (!isReset) {
+        const span = document.createElement('span');
+        span.setAttribute(attrName, attrValue);
+        span.className = className;
+        const zwsp = document.createTextNode('\u200B');
+        span.appendChild(zwsp);
+        range.insertNode(span);
+        const nextRange = document.createRange();
+        nextRange.setStart(zwsp, 1);
+        nextRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nextRange);
+      }
+
+      if (editError) setEditError(null);
+      syncEditEditorContent();
+      syncEditToolbarState();
+    },
+    [ensureSelectionInEditEditor, editError, syncEditEditorContent, syncEditToolbarState]
+  );
+
+  const openEditModal = useCallback((memo: Memo) => {
+    setEditingMemo(memo);
+    setEditTag(memo.tag || 'chat');
+    setEditValue(memo.content);
+    setEditVisibleLength(stripMemoFormatting(memo.content).length);
+    setEditError(null);
+    setEditActiveMarks({ bold: false, italic: false, underline: false, strike: false });
+    setEditActiveFontSize('base');
+    setEditActiveFontColor('default');
+  }, []);
+
+  // 打开编辑弹窗时安全回填所见即所得 DOM，并锁定背景滚动与支持 Esc 关闭
+  useEffect(() => {
+    if (!editingMemo) return;
+    const el = editEditorRef.current;
+    if (el) {
+      populateEditorDomFromMemo(el, editingMemo.content);
+      syncEditEditorContent();
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !editSubmitting) {
+        setEditingMemo(null);
+      }
+    };
+    document.addEventListener('selectionchange', syncEditToolbarState);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('selectionchange', syncEditToolbarState);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [editingMemo, editSubmitting, syncEditEditorContent, syncEditToolbarState]);
+
+  const handleSaveEdit = async () => {
+    if (!editingMemo || editSubmitting) return;
+    const trimmed = editValue.trim();
+    if (!trimmed) {
+      setEditError('Write Chat 内容不能为空');
+      return;
+    }
+    if (trimmed.length > MEMO_MAX_CONTENT_LENGTH) {
+      setEditError(`内容超长，最多允许 ${MEMO_MAX_CONTENT_LENGTH} 个字符`);
+      return;
+    }
+
+    setEditSubmitting(true);
+    setEditError(null);
+    try {
+      const res = await fetch('/api/memos', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingMemo.id,
+          content: trimmed,
+          tag: editTag,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.memo) {
+        const updated: Memo = data.memo;
+        setMemos((prev) =>
+          sortMemos(prev.map((m) => (m.id === updated.id ? updated : m)))
+        );
+        setEditingMemo(null);
+        showToast('Write Chat 已更新');
+      } else {
+        setEditError(data.error || '保存失败，请稍后再试');
+      }
+    } catch (e) {
+      console.error('编辑 Write Chat 失败', e);
+      setEditError('网络请求异常，请稍后再试');
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
 
   // 添加便利贴
   const handleAddMemo = async () => {
@@ -1007,7 +1348,7 @@ function MemoPageClient() {
                           : `${meta.pillClass} opacity-75 hover:opacity-100`
                       }`}
                     >
-                      {meta.label}
+                      {getTagLabel(tagKey)}
                     </button>
                   );
                 })}
@@ -1153,13 +1494,9 @@ function MemoPageClient() {
               <div className="relative flex-1 min-w-0">
                 {visibleLength === 0 && (
                   <div className="pointer-events-none absolute inset-0 py-2 px-1 text-base text-gray-400 dark:text-gray-500 truncate select-none">
-                    {selectedTag === 'request'
-                      ? '精选分享...'
-                      : selectedTag === 'bug'
-                        ? '发布公告...'
-                        : selectedTag === 'recommend'
-                          ? '写条长文...'
-                          : 'Write Chat...'}
+                    {selectedTag === 'chat'
+                      ? 'Write Chat...'
+                      : `发布「${getTagLabel(selectedTag)}」Write Chat...`}
                   </div>
                 )}
                 <div
@@ -1301,7 +1638,7 @@ function MemoPageClient() {
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-700'
                   }`}
                 >
-                  {TAG_META[tagKey].label}
+                  {getTagLabel(tagKey)}
                   {count > 0 ? ` (${count})` : ''}
                 </button>
               );
@@ -1412,7 +1749,7 @@ function MemoPageClient() {
                         <span
                           className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${tagMeta.pillClass}`}
                         >
-                          {tagMeta.label}
+                          {getTagLabel(tagKey)}
                         </span>
 
                         {memo.pinned && (
@@ -1436,9 +1773,19 @@ function MemoPageClient() {
                         )}
                       </div>
 
-                      {/* 管理员快捷操作：复制用户名 / 置顶 / 标记状态 */}
+                      {/* 管理操作：站长编辑 + 管理员复制用户名 / 置顶 / 标记状态 */}
                       {isAdmin && (
                         <div className="flex items-center gap-1 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(memo)}
+                              title="编辑 Write Chat"
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-violet-600 dark:hover:text-violet-300 hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer transition-colors"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
                           {memo.username && (
                             <button
                               type="button"
@@ -1605,6 +1952,14 @@ function MemoPageClient() {
                         >
                           {formatRelativeDate(memo.created_at, nowMs)}
                         </span>
+                        {memo.updated_at && memo.updated_at > memo.created_at && (
+                          <span
+                            title={`编辑于 ${formatExactDate(memo.updated_at)}`}
+                            className="text-[11px] text-gray-400 dark:text-gray-500"
+                          >
+                            · 已编辑
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -1706,7 +2061,7 @@ function MemoPageClient() {
                     </button>
                   </nav>
                   <span className="text-[11px] text-gray-400 dark:text-gray-500">
-                    第 {currentPage} / {totalPages} 页 · 每页 {MEMO_PAGE_SIZE} 条 · 共{' '}
+                    第 {currentPage} / {totalPages} 页 · 每页 {pageSize} 条 · 共{' '}
                     {filteredMemos.length} 条
                   </span>
                 </div>
@@ -1714,6 +2069,266 @@ function MemoPageClient() {
             </>
           )}
         </div>
+
+        {/* 站长专属：Write Chat 所见即所得编辑弹窗 */}
+        {editingMemo && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="编辑 Write Chat"
+            className="fixed inset-0 z-[700] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-3xl bg-white dark:bg-[#1E232D] rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700/80 flex flex-col max-h-[88vh] overflow-hidden">
+              {/* 弹窗头部 */}
+              <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Pencil size={16} className="text-violet-600 dark:text-violet-400 flex-shrink-0" />
+                  <h2 className="text-sm sm:text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
+                    编辑 Write Chat
+                  </h2>
+                  <span className="text-xs text-gray-400 dark:text-gray-500 truncate">
+                    @{editingMemo.username || editingMemo.user_id || '匿名用户'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={editSubmitting}
+                  onClick={() => setEditingMemo(null)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                  title="关闭 (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* 分类标签选择 + 所见即所得工具栏 */}
+              <div className="px-5 pt-3.5 pb-2 border-b border-gray-100 dark:border-gray-800 space-y-2.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs text-gray-500 dark:text-gray-400 mr-1">
+                    分类标签：
+                  </span>
+                  {TAG_ORDER.map((tagKey) => {
+                    const meta = TAG_META[tagKey];
+                    const active = editTag === tagKey;
+                    return (
+                      <button
+                        key={tagKey}
+                        type="button"
+                        onClick={() => setEditTag(tagKey)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                          active
+                            ? meta.activeClass
+                            : `${meta.pillClass} opacity-75 hover:opacity-100`
+                        }`}
+                      >
+                        {getTagLabel(tagKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 select-none">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execEditBasicFormat('bold')}
+                    title="加粗 (Ctrl+B)"
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      editActiveMarks.bold
+                        ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                        : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Bold size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execEditBasicFormat('italic')}
+                    title="倾斜 (Ctrl+I)"
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      editActiveMarks.italic
+                        ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                        : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Italic size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execEditBasicFormat('underline')}
+                    title="下划线 (Ctrl+U)"
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      editActiveMarks.underline
+                        ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                        : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Underline size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execEditBasicFormat('strikeThrough')}
+                    title="删除线"
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      editActiveMarks.strike
+                        ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                        : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Strikethrough size={15} />
+                  </button>
+
+                  <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+                  <div className="inline-flex items-center gap-1">
+                    <Type size={14} className="text-gray-400 dark:text-gray-500 mr-0.5" />
+                    {FONT_SIZE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setEditActiveFontSize(opt.value);
+                          applyEditInlineStyleSpan(
+                            'data-memo-size',
+                            opt.value,
+                            FONT_SIZE_CLASS[opt.value],
+                            opt.value === 'base'
+                          );
+                        }}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          editActiveFontSize === opt.value
+                            ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300'
+                            : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
+
+                  <div className="inline-flex items-center gap-1.5">
+                    <Palette size={14} className="text-gray-400 dark:text-gray-500 mr-0.5" />
+                    {FONT_COLOR_OPTIONS.map((c) => (
+                      <button
+                        key={c.value}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setEditActiveFontColor(c.value);
+                          applyEditInlineStyleSpan(
+                            'data-memo-color',
+                            c.value,
+                            FONT_COLOR_CLASS[c.value],
+                            c.value === 'default'
+                          );
+                        }}
+                        title={`文字颜色：${c.label}`}
+                        className={`w-4 h-4 rounded-full transition-transform cursor-pointer hover:scale-110 ${c.swatchClass} ${
+                          editActiveFontColor === c.value
+                            ? 'ring-2 ring-offset-2 ring-violet-500 dark:ring-offset-[#1E232D]'
+                            : 'opacity-80 hover:opacity-100'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 富文本编辑区 */}
+              <div className="flex-1 overflow-y-auto px-5 py-3">
+                <div
+                  ref={editEditorRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-multiline="true"
+                  aria-label="编辑 Write Chat 内容"
+                  onInput={() => {
+                    syncEditEditorContent();
+                    if (editError) setEditError(null);
+                  }}
+                  onKeyUp={syncEditToolbarState}
+                  onMouseUp={syncEditToolbarState}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const plainText = e.clipboardData.getData('text/plain');
+                    if (plainText) {
+                      document.execCommand('insertText', false, plainText);
+                      syncEditEditorContent();
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                      const k = e.key.toLowerCase();
+                      if (k === 'b') {
+                        e.preventDefault();
+                        execEditBasicFormat('bold');
+                      } else if (k === 'i') {
+                        e.preventDefault();
+                        execEditBasicFormat('italic');
+                      } else if (k === 'u') {
+                        e.preventDefault();
+                        execEditBasicFormat('underline');
+                      }
+                    }
+                  }}
+                  className="min-h-[180px] max-h-[48vh] overflow-y-auto py-2 px-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/40 dark:bg-gray-900/40 text-[15px] leading-relaxed text-gray-900 dark:text-gray-100 outline-none focus:border-violet-400 dark:focus:border-violet-500 break-words whitespace-pre-wrap"
+                />
+              </div>
+
+              {/* 弹窗底部操作栏 */}
+              <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3 text-xs">
+                  <span
+                    className={`font-mono ${
+                      editValue.length > MEMO_MAX_CONTENT_LENGTH
+                        ? 'text-red-500 font-bold'
+                        : 'text-gray-400 dark:text-gray-500'
+                    }`}
+                  >
+                    {editVisibleLength} / {MEMO_MAX_CONTENT_LENGTH}
+                  </span>
+                  {editError && (
+                    <span className="flex items-center gap-1 text-red-500 font-medium">
+                      <AlertCircle size={13} />
+                      {editError}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editSubmitting}
+                    onClick={() => setEditingMemo(null)}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      editSubmitting ||
+                      !editValue.trim() ||
+                      editValue.length > MEMO_MAX_CONTENT_LENGTH
+                    }
+                    onClick={handleSaveEdit}
+                    className="px-4 py-1.5 rounded-lg text-xs font-medium bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white transition-colors cursor-pointer"
+                  >
+                    {editSubmitting ? '保存中...' : '保存修改'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 全屏阅读模式弹窗（z-[700] 覆盖底部导航栏，右上角固定退出按钮，支持 Esc 退出） */}
         {readingMemo && (
@@ -1754,7 +2369,7 @@ function MemoPageClient() {
                       .pillClass
                   }`}
                 >
-                  {(TAG_META[readingMemo.tag || 'chat'] || TAG_META.chat).label}
+                  {getTagLabel(readingMemo.tag || 'chat')}
                 </span>
                 <span
                   title={formatExactDate(readingMemo.created_at)}
@@ -1762,6 +2377,15 @@ function MemoPageClient() {
                 >
                   {formatExactDate(readingMemo.created_at)}
                 </span>
+                {readingMemo.updated_at &&
+                  readingMemo.updated_at > readingMemo.created_at && (
+                    <span
+                      title={`编辑于 ${formatExactDate(readingMemo.updated_at)}`}
+                      className="text-xs text-gray-400 dark:text-gray-500"
+                    >
+                      · 已编辑
+                    </span>
+                  )}
               </div>
 
               <button

@@ -167,29 +167,51 @@ describe('Memo 实时推送事件中心（SSE + Redis Pub/Sub）与脱敏格式�
   test('memo-config 默认值、边界钳制、角色频控豁免及 40 条/页分页逻辑', () => {
     expect(MEMO_MAX_CONTENT_LENGTH).toBe(35000);
     expect(MEMO_DEFAULT_MAX_TOTAL).toBe(500);
-    expect(MEMO_PAGE_SIZE).toBe(40);
+    expect(MEMO_PAGE_SIZE).toBe(20);
 
     const def = resolveMemoConfig(null);
     expect(def).toEqual({
       MaxMemos: 500,
+      PageSize: 20,
       UserRateLimitWindowMinutes: 10,
       UserRateLimitCount: 2,
       AdminRateLimitWindowMinutes: 10,
       AdminRateLimitCount: 2,
       ReadOnlyForUsers: false,
+      TagLabels: {
+        chat: '闲聊',
+        recommend: '长文',
+        request: '精选',
+        bug: '公告',
+        favorite: '收藏',
+      },
     });
 
     const clamped = resolveMemoConfig({
       MemoConfig: {
         MaxMemos: 99999,
+        PageSize: 5,
         UserRateLimitWindowMinutes: -5,
         UserRateLimitCount: 0,
         AdminRateLimitWindowMinutes: 5,
         AdminRateLimitCount: 10,
         ReadOnlyForUsers: true,
+        TagLabels: {
+          chat: '  日常闲聊超长截断测试  ',
+          favorite: '精选收藏',
+          bug: '   ',
+        },
       },
     } as any);
+    expect(clamped.TagLabels).toEqual({
+      chat: '日常闲聊超长截断',
+      recommend: '长文',
+      request: '精选',
+      bug: '公告',
+      favorite: '精选收藏',
+    });
     expect(clamped.MaxMemos).toBe(5000);
+    expect(clamped.PageSize).toBe(10);
     expect(clamped.UserRateLimitWindowMinutes).toBe(0);
     expect(clamped.ReadOnlyForUsers).toBe(true);
 

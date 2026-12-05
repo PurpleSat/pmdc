@@ -341,10 +341,17 @@ export class DbManager {
     userName: string,
     memoId: number,
     patch: UpdateMemoPatch,
-    isAdmin = false
+    isAdmin = false,
+    isOwner = false
   ): Promise<Memo | null> {
     if (this.storage && typeof (this.storage as any).updateMemo === 'function') {
-      return await (this.storage as any).updateMemo(userName, memoId, patch, isAdmin);
+      return await (this.storage as any).updateMemo(
+        userName,
+        memoId,
+        patch,
+        isAdmin,
+        isOwner
+      );
     }
     return null;
   }

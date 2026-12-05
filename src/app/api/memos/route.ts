@@ -11,14 +11,16 @@ import { checkCsrf } from '@/lib/csrf-guard';
 import { db } from '@/lib/db';
 import {
   MEMO_MAX_CONTENT_LENGTH,
+  MEMO_PAGE_SIZE,
   resolveMemoConfig,
   resolveMemoRateLimitForRole,
+  resolveMemoTagLabels,
 } from '@/lib/memo-config';
 import { stripMemoFormatting } from '@/lib/memo-format';
 import { rejectIfLocalStorageMode } from '@/lib/storage-mode';
 import { MemoReplyRef } from '@/lib/types';
 
-const TAG_ENUM = z.enum(['chat', 'recommend', 'request', 'bug']);
+const TAG_ENUM = z.enum(['chat', 'recommend', 'request', 'bug', 'favorite']);
 const STATUS_ENUM = z.enum(['resolved', 'fulfilled']);
 const REACTION_ENUM = z.enum(['like', 'fire', 'movie']);
 
@@ -43,6 +45,16 @@ const patchSchema = z.object({
   pinned: z.boolean().optional(),
   status: STATUS_ENUM.nullable().optional(),
   toggleReaction: REACTION_ENUM.optional(),
+  content: z
+    .string()
+    .trim()
+    .min(1, 'Write Chat 内容不能为空')
+    .max(
+      MEMO_MAX_CONTENT_LENGTH,
+      `内容超长，最多允许 ${MEMO_MAX_CONTENT_LENGTH} 个字符`
+    )
+    .optional(),
+  tag: TAG_ENUM.optional(),
 });
 
 const deleteSchema = z.object({
@@ -70,13 +82,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       memos,
       isAdmin,
+      isOwner: authUser.role === 'owner',
       currentRole: authUser.role,
       maxMemos: memoCfg.MaxMemos,
+      pageSize: memoCfg.PageSize ?? MEMO_PAGE_SIZE,
       readOnlyForUsers: memoCfg.ReadOnlyForUsers,
       rateLimit,
+      tagLabels: resolveMemoTagLabels(memoCfg.TagLabels),
     });
   } catch (error) {
-    console.error('获取便签失败:', error);
+    console.error('获取 Write Chat 失败:', error);
     return NextResponse.json({ error: '获取失败' }, { status: 500 });
   }
 }
@@ -147,7 +162,7 @@ export async function POST(request: NextRequest) {
 
     if (memoCfg.ReadOnlyForUsers && role === 'user') {
       return NextResponse.json(
-        { error: '当前处于只读维护模式，暂仅允许站长与管理员发布留言' },
+        { error: '当前处于只读维护模式，暂仅允许站长与管理员发布 Write Chat' },
         { status: 403 }
       );
     }
@@ -162,7 +177,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ success: true, memo });
   } catch (error: any) {
-    console.error('添加便签失败:', error);
+    console.error('添加 Write Chat 失败:', error);
 
     const isRateLimited = error?.message?.includes('频繁') || error?.status === 429;
     if (isRateLimited) {
@@ -198,7 +213,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const parsedBody = await readLimitedJson(request, 10 * 1024);
+    const parsedBody = await readLimitedJson(request, 128 * 1024);
     if (!parsedBody.ok) {
       return NextResponse.json(
         { error: parsedBody.error },
@@ -214,24 +229,33 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const { id, pinned, status, toggleReaction } = parsed.data;
+    const { id, pinned, status, toggleReaction, content, tag } = parsed.data;
     const memoId = Number(id);
     if (!Number.isFinite(memoId)) {
-      return NextResponse.json({ error: '无效的便签 ID 格式' }, { status: 400 });
+      return NextResponse.json({ error: '无效的 Write Chat ID 格式' }, { status: 400 });
     }
 
     if (
       pinned === undefined &&
       status === undefined &&
-      toggleReaction === undefined
+      toggleReaction === undefined &&
+      content === undefined &&
+      tag === undefined
     ) {
       return NextResponse.json({ error: '缺少更新字段' }, { status: 400 });
     }
 
-    const isAdmin = authUser.role === 'admin' || authUser.role === 'owner';
+    const isOwner = authUser.role === 'owner';
+    const isAdmin = authUser.role === 'admin' || isOwner;
     if ((pinned !== undefined || status !== undefined) && !isAdmin) {
       return NextResponse.json(
         { error: '仅管理员或站长可执行置顶与状态标记' },
+        { status: 403 }
+      );
+    }
+    if ((content !== undefined || tag !== undefined) && !isOwner) {
+      return NextResponse.json(
+        { error: '仅站长可编辑 Write Chat 内容与分类标签' },
         { status: 403 }
       );
     }
@@ -239,11 +263,12 @@ export async function PATCH(request: NextRequest) {
     const updated = await db.updateMemo(
       authUser.username,
       memoId,
-      { pinned, status, toggleReaction },
-      isAdmin
+      { pinned, status, toggleReaction, content, tag },
+      isAdmin,
+      isOwner
     );
     if (!updated) {
-      return NextResponse.json({ error: '未找到该便签' }, { status: 404 });
+      return NextResponse.json({ error: '未找到该 Write Chat' }, { status: 404 });
     }
 
     if (pinned !== undefined || status !== undefined) {
@@ -256,10 +281,20 @@ export async function PATCH(request: NextRequest) {
         detail: `pinned=${pinned ?? 'unchanged'},status=${status === undefined ? 'unchanged' : String(status)}`,
       });
     }
+    if (content !== undefined || tag !== undefined) {
+      logSecurityAudit({
+        event: 'owner_memo_edit',
+        outcome: 'success',
+        actor: authUser.username,
+        target: String(memoId),
+        ip: getClientIp(request),
+        detail: `contentEdited=${content !== undefined},tag=${tag ?? 'unchanged'}`,
+      });
+    }
 
     return NextResponse.json({ success: true, memo: updated });
   } catch (error: any) {
-    console.error('更新便签失败:', error);
+    console.error('更新 Write Chat 失败:', error);
     if (error?.message?.includes('频繁')) {
       return NextResponse.json({ error: error.message }, { status: 429 });
     }
@@ -311,20 +346,20 @@ export async function DELETE(request: NextRequest) {
     const memoId = Number(id);
 
     if (!Number.isFinite(memoId)) {
-      return NextResponse.json({ error: '无效的便签 ID 格式' }, { status: 400 });
+      return NextResponse.json({ error: '无效的 Write Chat ID 格式' }, { status: 400 });
     }
 
     const isAdmin = authUser.role === 'admin' || authUser.role === 'owner';
     const deleted = await db.deleteMemo(authUser.username, memoId, isAdmin);
     if (!deleted) {
       return NextResponse.json(
-        { error: '未找到该便签，或你无权删除它' },
+        { error: '未找到该 Write Chat，或你无权删除它' },
         { status: 404 }
       );
     }
     return NextResponse.json({ success: true });
   } catch (error: any) {
-    console.error('删除便签失败:', error);
+    console.error('删除 Write Chat 失败:', error);
     return NextResponse.json(
       { error: '删除失败，请稍后重试' },
       { status: 500 }

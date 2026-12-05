@@ -1,18 +1,40 @@
 import type { AdminConfig, MemoConfig } from '@/lib/admin.types';
+import type { MemoTag, MemoTagLabels } from '@/lib/types';
 
 export const MEMO_MAX_CONTENT_LENGTH = 35000;
 export const MEMO_MIN_TOTAL_LIMIT = 50;
 export const MEMO_MAX_TOTAL_LIMIT = 5000;
 export const MEMO_DEFAULT_MAX_TOTAL = 500;
-export const MEMO_PAGE_SIZE = 40;
+export const MEMO_PAGE_SIZE = 20;
+export const MEMO_MIN_PAGE_SIZE = 10;
+export const MEMO_MAX_PAGE_SIZE = 50;
+export const MEMO_TAG_LABEL_MAX_LENGTH = 8;
+
+export const MEMO_TAG_KEYS: readonly MemoTag[] = [
+  'chat',
+  'recommend',
+  'request',
+  'bug',
+  'favorite',
+] as const;
+
+export const DEFAULT_MEMO_TAG_LABELS: MemoTagLabels = {
+  chat: '闲聊',
+  recommend: '长文',
+  request: '精选',
+  bug: '公告',
+  favorite: '收藏',
+};
 
 export const DEFAULT_MEMO_CONFIG: MemoConfig = {
   MaxMemos: MEMO_DEFAULT_MAX_TOTAL,
+  PageSize: MEMO_PAGE_SIZE,
   UserRateLimitWindowMinutes: 10,
   UserRateLimitCount: 2,
   AdminRateLimitWindowMinutes: 10,
   AdminRateLimitCount: 2,
   ReadOnlyForUsers: false,
+  TagLabels: { ...DEFAULT_MEMO_TAG_LABELS },
 };
 
 export interface EffectiveMemoRateLimit {
@@ -27,11 +49,33 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
   return Math.min(Math.max(Math.floor(n), min), max);
 }
 
-/** 解析完整的 Memo 管理配置（缺省字段安全回退至默认值） */
+/** 解析 5 个分类标签显示名称（空值或非法值安全回退默认值，长度限制 1~8 字） */
+export function resolveMemoTagLabels(
+  raw?: Partial<Record<MemoTag, unknown>> | null
+): MemoTagLabels {
+  const result: MemoTagLabels = { ...DEFAULT_MEMO_TAG_LABELS };
+  if (!raw || typeof raw !== 'object') return result;
+
+  for (const key of MEMO_TAG_KEYS) {
+    const val = raw[key];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed.length > 0) {
+        result[key] = trimmed.slice(0, MEMO_TAG_LABEL_MAX_LENGTH);
+      }
+    }
+  }
+  return result;
+}
+
+/** 解析完整的 Write Chat（Memo）管理配置（缺省字段安全回退至默认值） */
 export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
   const raw = config?.MemoConfig;
   if (!raw) {
-    return { ...DEFAULT_MEMO_CONFIG };
+    return {
+      ...DEFAULT_MEMO_CONFIG,
+      TagLabels: { ...DEFAULT_MEMO_TAG_LABELS },
+    };
   }
   return {
     MaxMemos: clampInt(
@@ -39,6 +83,12 @@ export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
       DEFAULT_MEMO_CONFIG.MaxMemos,
       MEMO_MIN_TOTAL_LIMIT,
       MEMO_MAX_TOTAL_LIMIT
+    ),
+    PageSize: clampInt(
+      raw.PageSize,
+      MEMO_PAGE_SIZE,
+      MEMO_MIN_PAGE_SIZE,
+      MEMO_MAX_PAGE_SIZE
     ),
     UserRateLimitWindowMinutes: clampInt(
       raw.UserRateLimitWindowMinutes,
@@ -65,6 +115,7 @@ export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
       1000
     ),
     ReadOnlyForUsers: Boolean(raw.ReadOnlyForUsers),
+    TagLabels: resolveMemoTagLabels(raw.TagLabels),
   };
 }
 

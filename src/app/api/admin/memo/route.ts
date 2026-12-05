@@ -13,7 +13,15 @@ import {
 import { readLimitedJson } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 import { db, getStorage } from '@/lib/db';
-import { MEMO_MAX_TOTAL_LIMIT, MEMO_MIN_TOTAL_LIMIT } from '@/lib/memo-config';
+import {
+  MEMO_MAX_PAGE_SIZE,
+  MEMO_MAX_TOTAL_LIMIT,
+  MEMO_MIN_PAGE_SIZE,
+  MEMO_MIN_TOTAL_LIMIT,
+  MEMO_PAGE_SIZE,
+  MEMO_TAG_LABEL_MAX_LENGTH,
+  resolveMemoTagLabels,
+} from '@/lib/memo-config';
 import { IStorage } from '@/lib/types';
 
 const memoConfigSchema = z.object({
@@ -22,6 +30,12 @@ const memoConfigSchema = z.object({
     .int('总条数上限必须是整数')
     .min(MEMO_MIN_TOTAL_LIMIT, `总条数上限不能小于 ${MEMO_MIN_TOTAL_LIMIT}`)
     .max(MEMO_MAX_TOTAL_LIMIT, `总条数上限不能超过 ${MEMO_MAX_TOTAL_LIMIT}`),
+  PageSize: z
+    .number()
+    .int('每页显示条数必须是整数')
+    .min(MEMO_MIN_PAGE_SIZE, `每页显示条数不能小于 ${MEMO_MIN_PAGE_SIZE}`)
+    .max(MEMO_MAX_PAGE_SIZE, `每页显示条数不能超过 ${MEMO_MAX_PAGE_SIZE}`)
+    .optional(),
   UserRateLimitWindowMinutes: z
     .number()
     .int('时间窗口必须是整数')
@@ -43,6 +57,35 @@ const memoConfigSchema = z.object({
     .min(0, '允许条数不能为负')
     .max(1000, '允许条数不能超过 1000'),
   ReadOnlyForUsers: z.boolean(),
+  TagLabels: z
+    .object({
+      chat: z
+        .string()
+        .trim()
+        .min(1, '分类标签名称不能为空')
+        .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
+      recommend: z
+        .string()
+        .trim()
+        .min(1, '分类标签名称不能为空')
+        .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
+      request: z
+        .string()
+        .trim()
+        .min(1, '分类标签名称不能为空')
+        .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
+      bug: z
+        .string()
+        .trim()
+        .min(1, '分类标签名称不能为空')
+        .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
+      favorite: z
+        .string()
+        .trim()
+        .min(1, '分类标签名称不能为空')
+        .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
+    })
+    .optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -84,7 +127,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const nextMemoConfig = parsed.data;
+    const nextMemoConfig = {
+      ...parsed.data,
+      PageSize: parsed.data.PageSize ?? MEMO_PAGE_SIZE,
+      TagLabels: resolveMemoTagLabels(parsed.data.TagLabels),
+    };
 
     return await withConfigConflictRetry(async () => {
       const adminConfig = await getConfig();
@@ -107,7 +154,7 @@ export async function POST(request: NextRequest) {
         outcome: 'success',
         actor: authUser.username,
         ip: getClientIp(request),
-        detail: `max=${nextMemoConfig.MaxMemos},user=${nextMemoConfig.UserRateLimitCount}/${nextMemoConfig.UserRateLimitWindowMinutes}m,admin=${nextMemoConfig.AdminRateLimitCount}/${nextMemoConfig.AdminRateLimitWindowMinutes}m,ro=${nextMemoConfig.ReadOnlyForUsers},trimmed=${trimmedCount}`,
+        detail: `max=${nextMemoConfig.MaxMemos},pageSize=${nextMemoConfig.PageSize},user=${nextMemoConfig.UserRateLimitCount}/${nextMemoConfig.UserRateLimitWindowMinutes}m,admin=${nextMemoConfig.AdminRateLimitCount}/${nextMemoConfig.AdminRateLimitWindowMinutes}m,ro=${nextMemoConfig.ReadOnlyForUsers},trimmed=${trimmedCount}`,
       });
 
       return NextResponse.json(

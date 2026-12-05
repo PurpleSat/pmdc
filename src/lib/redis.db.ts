@@ -989,12 +989,32 @@ export class RedisStorage implements IStorage {
     userName: string,
     memoId: number,
     patch: UpdateMemoPatch,
-    isAdmin = false
+    isAdmin = false,
+    isOwner = false
   ): Promise<Memo | null> {
     const wantsAdminField =
       patch.pinned !== undefined || patch.status !== undefined;
     if (wantsAdminField && !isAdmin) {
       throw new Error('权限不足，仅管理员或站长可执行置顶与状态标记');
+    }
+
+    const wantsOwnerField =
+      patch.content !== undefined || patch.tag !== undefined;
+    if (wantsOwnerField && !isOwner) {
+      throw new Error('权限不足，仅站长可编辑 Write Chat 内容与分类标签');
+    }
+
+    let trimmedEditContent: string | undefined;
+    if (patch.content !== undefined) {
+      trimmedEditContent = patch.content.trim();
+      if (!trimmedEditContent || trimmedEditContent.length === 0) {
+        throw new Error('Write Chat 内容不能为空');
+      }
+      if (trimmedEditContent.length > MEMO_MAX_CONTENT_LENGTH) {
+        throw new Error(
+          `Write Chat 内容不能超过 ${MEMO_MAX_CONTENT_LENGTH} 个字符`
+        );
+      }
     }
 
     if (patch.toggleReaction) {
@@ -1065,6 +1085,14 @@ export class RedisStorage implements IStorage {
       }
       if (patch.status !== undefined) {
         updated.status = patch.status;
+      }
+      if (trimmedEditContent !== undefined) {
+        updated.content = trimmedEditContent;
+        updated.updated_at = Date.now();
+      }
+      if (patch.tag !== undefined) {
+        updated.tag = patch.tag;
+        updated.updated_at = Date.now();
       }
       if (patch.toggleReaction) {
         const reactionKey = patch.toggleReaction;
