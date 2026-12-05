@@ -185,6 +185,12 @@ describe('Memo 实时推送事件中心（SSE + Redis Pub/Sub）与脱敏格式�
         bug: '公告',
         favorite: '收藏',
       },
+      NonChatTagLimits: {
+        recommend: 200,
+        request: 200,
+        bug: 200,
+        favorite: 200,
+      },
     });
 
     const clamped = resolveMemoConfig({

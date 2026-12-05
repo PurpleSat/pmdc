@@ -40,14 +40,15 @@ import React, {
 import {
   buildPaginationItems,
   DEFAULT_MEMO_TAG_LABELS,
+  DEFAULT_NON_CHAT_TAG_LIMITS,
   EffectiveMemoRateLimit,
-  MEMO_DEFAULT_MAX_TOTAL,
   MEMO_MAX_CONTENT_LENGTH,
   MEMO_MAX_PAGE_SIZE,
   MEMO_MIN_PAGE_SIZE,
   MEMO_PAGE_SIZE,
   MEMO_TAG_KEYS,
   resolveMemoTagLabels,
+  resolveNonChatTagLimits,
 } from '@/lib/memo-config';
 import {
   MemoFontColor,
@@ -63,6 +64,7 @@ import {
   MemoStatus,
   MemoTag,
   MemoTagLabels,
+  NonChatTagLimits,
 } from '@/lib/types';
 
 import PageLayout from '@/components/PageLayout';
@@ -380,7 +382,9 @@ function MemoPageClient() {
   const [tagLabels, setTagLabels] = useState<MemoTagLabels>(() => ({
     ...DEFAULT_MEMO_TAG_LABELS,
   }));
-  const [maxMemos, setMaxMemos] = useState(MEMO_DEFAULT_MAX_TOTAL);
+  const [nonChatTagLimits, setNonChatTagLimits] = useState<NonChatTagLimits>(
+    () => ({ ...DEFAULT_NON_CHAT_TAG_LIMITS })
+  );
   const [pageSize, setPageSize] = useState(MEMO_PAGE_SIZE);
   const [readOnlyForUsers, setReadOnlyForUsers] = useState(false);
   const [rateLimit, setRateLimit] = useState<EffectiveMemoRateLimit>({
@@ -442,14 +446,9 @@ function MemoPageClient() {
   const editorRef = useRef<HTMLDivElement>(null);
   const editEditorRef = useRef<HTMLDivElement>(null);
   const listTopRef = useRef<HTMLDivElement>(null);
-  const maxMemosRef = useRef(MEMO_DEFAULT_MAX_TOTAL);
   const currentPageRef = useRef(1);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    maxMemosRef.current = maxMemos;
-  }, [maxMemos]);
 
   useEffect(() => {
     currentPageRef.current = currentPage;
@@ -486,9 +485,8 @@ function MemoPageClient() {
         if (data.tagLabels && typeof data.tagLabels === 'object') {
           setTagLabels(resolveMemoTagLabels(data.tagLabels));
         }
-        if (typeof data.maxMemos === 'number' && data.maxMemos > 0) {
-          setMaxMemos(data.maxMemos);
-          maxMemosRef.current = data.maxMemos;
+        if (data.nonChatTagLimits && typeof data.nonChatTagLimits === 'object') {
+          setNonChatTagLimits(resolveNonChatTagLimits(data.nonChatTagLimits));
         }
         if (typeof data.pageSize === 'number' && Number.isFinite(data.pageSize)) {
           const clampedPageSize = Math.min(
@@ -562,7 +560,7 @@ function MemoPageClient() {
           setMemos((prev) => {
             if (prev.some((m) => m.id === incoming.id)) return prev;
             wasNew = true;
-            return sortMemos([incoming, ...prev].slice(0, maxMemosRef.current));
+            return sortMemos([incoming, ...prev]);
           });
           if (wasNew) {
             setFreshIds((prev) => new Set(prev).add(incoming.id));
@@ -670,6 +668,21 @@ function MemoPageClient() {
   }, [syncActiveToolbarState]);
 
   const isReadOnlyBlocked = readOnlyForUsers && !isAdmin;
+
+  const selectedTagCount = useMemo(
+    () => memos.filter((m) => (m.tag || 'chat') === selectedTag).length,
+    [memos, selectedTag]
+  );
+
+  const selectedTagLimit =
+    selectedTag === 'chat' ? 0 : nonChatTagLimits[selectedTag] || 0;
+
+  const isSelectedTagFull =
+    selectedTag !== 'chat' &&
+    selectedTagLimit > 0 &&
+    selectedTagCount >= selectedTagLimit;
+
+  const isComposeBlocked = isReadOnlyBlocked || (isSelectedTagFull && !isOwner);
 
   const remainingQuota = useMemo(() => {
     if (rateLimit.exempt || rateLimit.count <= 0 || rateLimit.windowMinutes <= 0) {
@@ -1118,9 +1131,9 @@ function MemoPageClient() {
     }
   };
 
-  // 添加便利贴
+  // 添加 Write Chat
   const handleAddMemo = async () => {
-    if (isReadOnlyBlocked) return;
+    if (isComposeBlocked) return;
     const content = inputValue.trim();
     if (!content || isSubmitting || content.length > MEMO_MAX_CONTENT_LENGTH) return;
 
@@ -1158,7 +1171,7 @@ function MemoPageClient() {
           setMemos((prev) =>
             prev.some((m) => m.id === created.id)
               ? prev
-              : sortMemos([created, ...prev].slice(0, maxMemosRef.current))
+              : sortMemos([created, ...prev])
           );
           setCurrentPage(1);
         } else {
@@ -1330,6 +1343,17 @@ function MemoPageClient() {
                       ? '连接中'
                       : '本地模式'}
                 </span>
+                {selectedTag !== 'chat' && selectedTagLimit > 0 && (
+                  <span
+                    className={`text-[11px] font-mono px-2 py-0.5 rounded-full ${
+                      isSelectedTagFull
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 font-semibold'
+                        : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                    }`}
+                  >
+                    {getTagLabel(selectedTag)} {selectedTagCount} / {selectedTagLimit}
+                  </span>
+                )}
               </div>
 
               {/* 发布分类标签 */}
@@ -1355,13 +1379,22 @@ function MemoPageClient() {
               </div>
             </div>
 
-            {/* 只读维护模式提示条（仅普通用户可见） */}
-            {isReadOnlyBlocked && (
+            {/* 只读维护模式或非闲聊分类满额提示条 */}
+            {isReadOnlyBlocked ? (
               <div className="mb-2.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
                 <AlertCircle size={14} className="flex-shrink-0" />
                 <span>当前站长已开启只读维护模式，暂不支持普通用户发布新内容。</span>
               </div>
-            )}
+            ) : isSelectedTagFull ? (
+              <div className="mb-2.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+                <AlertCircle size={14} className="flex-shrink-0" />
+                <span>
+                  {isOwner
+                    ? `「${getTagLabel(selectedTag)}」分类已达上限（${selectedTagCount} / ${selectedTagLimit}），站长账号不受限制仍可继续发布。`
+                    : `「${getTagLabel(selectedTag)}」分类已达上限（${selectedTagCount} / ${selectedTagLimit}），暂不支持继续发布，请切换其他分类或联系站长清理旧记录。`}
+                </span>
+              </div>
+            ) : null}
 
             {/* 单层回复引用预览条 */}
             {replyTarget && (
@@ -1501,7 +1534,7 @@ function MemoPageClient() {
                 )}
                 <div
                   ref={editorRef}
-                  contentEditable={!isReadOnlyBlocked}
+                  contentEditable={!isComposeBlocked}
                   suppressContentEditableWarning
                   role="textbox"
                   aria-multiline="true"
@@ -1553,14 +1586,20 @@ function MemoPageClient() {
               <button
                 onClick={handleAddMemo}
                 disabled={
-                  isReadOnlyBlocked ||
+                  isComposeBlocked ||
                   !inputValue.trim() ||
                   isSubmitting ||
                   inputValue.length > MEMO_MAX_CONTENT_LENGTH
                 }
-                title={isReadOnlyBlocked ? '只读维护模式中' : '发布记录'}
+                title={
+                  isReadOnlyBlocked
+                    ? '只读维护模式中'
+                    : isSelectedTagFull && !isOwner
+                      ? '当前分类已达上限'
+                      : '发布记录'
+                }
                 className={`p-1 rounded-full transition-all duration-300 flex-shrink-0 ${
-                  !isReadOnlyBlocked &&
+                  !isComposeBlocked &&
                   inputValue.trim() &&
                   !isSubmitting &&
                   inputValue.length <= MEMO_MAX_CONTENT_LENGTH

@@ -6,7 +6,9 @@ import Swal from 'sweetalert2';
 import { AdminConfig, MemoConfig } from '@/lib/admin.types';
 import {
   DEFAULT_MEMO_TAG_LABELS,
+  DEFAULT_NON_CHAT_TAG_LIMITS,
   MEMO_MAX_CONTENT_LENGTH,
+  MEMO_MAX_NON_CHAT_LIMIT,
   MEMO_MAX_PAGE_SIZE,
   MEMO_MAX_TOTAL_LIMIT,
   MEMO_MIN_PAGE_SIZE,
@@ -14,10 +16,17 @@ import {
   MEMO_PAGE_SIZE,
   MEMO_TAG_KEYS,
   MEMO_TAG_LABEL_MAX_LENGTH,
+  NON_CHAT_MEMO_TAG_KEYS,
   resolveMemoConfig,
   resolveMemoTagLabels,
+  resolveNonChatTagLimits,
 } from '@/lib/memo-config';
-import { MemoTag, MemoTagLabels } from '@/lib/types';
+import {
+  MemoTag,
+  MemoTagLabels,
+  NonChatMemoTag,
+  NonChatTagLimits,
+} from '@/lib/types';
 
 interface MemoAdminConfigProps {
   config: AdminConfig | null;
@@ -32,16 +41,23 @@ export default function MemoAdminConfig({
   const [tagLabels, setTagLabels] = useState<MemoTagLabels>(() =>
     resolveMemoTagLabels(config?.MemoConfig?.TagLabels)
   );
+  const [nonChatLimits, setNonChatLimits] = useState<NonChatTagLimits>(() =>
+    resolveNonChatTagLimits(config?.MemoConfig?.NonChatTagLimits)
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const resolved = resolveMemoConfig(config);
     setForm(resolved);
     setTagLabels(resolveMemoTagLabels(resolved.TagLabels));
+    setNonChatLimits(resolveNonChatTagLimits(resolved.NonChatTagLimits));
   }, [config]);
 
   const handleNumberChange = (
-    key: Exclude<keyof MemoConfig, 'ReadOnlyForUsers' | 'TagLabels'>,
+    key: Exclude<
+      keyof MemoConfig,
+      'ReadOnlyForUsers' | 'TagLabels' | 'NonChatTagLimits'
+    >,
     raw: string
   ) => {
     const parsed = Number.parseInt(raw, 10);
@@ -58,8 +74,20 @@ export default function MemoAdminConfig({
     }));
   };
 
+  const handleNonChatLimitChange = (tagKey: NonChatMemoTag, raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    setNonChatLimits((prev) => ({
+      ...prev,
+      [tagKey]: Number.isFinite(parsed) ? parsed : 0,
+    }));
+  };
+
   const handleResetTagLabels = () => {
     setTagLabels({ ...DEFAULT_MEMO_TAG_LABELS });
+  };
+
+  const handleResetNonChatLimits = () => {
+    setNonChatLimits({ ...DEFAULT_NON_CHAT_TAG_LIMITS });
   };
 
   const handleSave = async () => {
@@ -70,7 +98,7 @@ export default function MemoAdminConfig({
       await Swal.fire({
         icon: 'error',
         title: '参数超出范围',
-        text: `总条数上限需在 ${MEMO_MIN_TOTAL_LIMIT} ~ ${MEMO_MAX_TOTAL_LIMIT} 之间`,
+        text: `闲聊分类滚动上限需在 ${MEMO_MIN_TOTAL_LIMIT} ~ ${MEMO_MAX_TOTAL_LIMIT} 之间`,
       });
       return;
     }
@@ -110,6 +138,18 @@ export default function MemoAdminConfig({
       cleanedTags[key] = trimmed;
     }
 
+    for (const key of NON_CHAT_MEMO_TAG_KEYS) {
+      const val = nonChatLimits[key];
+      if (!Number.isInteger(val) || val < 0 || val > MEMO_MAX_NON_CHAT_LIMIT) {
+        await Swal.fire({
+          icon: 'error',
+          title: '分类上限超出范围',
+          text: `「${cleanedTags[key]}」分类上限需在 0 ~ ${MEMO_MAX_NON_CHAT_LIMIT} 之间（0 表示不限制）`,
+        });
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const res = await fetch('/api/admin/memo', {
@@ -118,6 +158,7 @@ export default function MemoAdminConfig({
         body: JSON.stringify({
           ...form,
           TagLabels: cleanedTags,
+          NonChatTagLimits: nonChatLimits,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -127,7 +168,7 @@ export default function MemoAdminConfig({
 
       const trimmedMsg =
         typeof data.trimmedCount === 'number' && data.trimmedCount > 0
-          ? `（已自动清理 ${data.trimmedCount} 条超限非置顶旧记录）`
+          ? `（已自动清理 ${data.trimmedCount} 条超限非置顶「${cleanedTags.chat}」旧记录）`
           : '';
       await Swal.fire({
         icon: 'success',
@@ -151,20 +192,20 @@ export default function MemoAdminConfig({
   return (
     <div className='space-y-6'>
       <div className='rounded-lg border border-violet-200/70 dark:border-violet-800/50 bg-violet-50/50 dark:bg-violet-950/20 p-3.5 text-xs text-violet-800 dark:text-violet-200 leading-relaxed'>
-        站长账号始终不受发帖频率限制与只读维护模式影响，且可编辑任意已发布的 Write Chat 正文与分类。单条内容上限当前为{' '}
+        站长账号始终不受发帖频率限制、分类满额限制与只读维护模式影响，且可编辑任意已发布的 Write Chat 正文与分类。单条内容上限{' '}
         <span className='font-semibold'>{MEMO_MAX_CONTENT_LENGTH}</span> 字，前台按{' '}
-        <span className='font-semibold'>{form.PageSize ?? MEMO_PAGE_SIZE}</span> 条/页分页展示（支持 {MEMO_MIN_PAGE_SIZE}~{MEMO_MAX_PAGE_SIZE} 条自定义），置顶记录在达到总条数上限时受保护不会被自动淘汰。
+        <span className='font-semibold'>{form.PageSize ?? MEMO_PAGE_SIZE}</span> 条/页分页展示（支持 {MEMO_MIN_PAGE_SIZE}~{MEMO_MAX_PAGE_SIZE} 条自定义）。「{tagLabels.chat || DEFAULT_MEMO_TAG_LABELS.chat}」超限自动淘汰本分类最旧非置顶记录，其余 4 个分类满额后不删旧记录而是限制发送。
       </div>
 
-      {/* 总条数上限、每页显示条数 & 只读维护模式 */}
+      {/* 闲聊分类滚动上限、每页显示条数 & 只读维护模式 */}
       <div className='grid grid-cols-1 md:grid-cols-3 gap-4'>
         <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40'>
           <label className='block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1'>
-            Write Chat 总条数上限
+            「{tagLabels.chat || DEFAULT_MEMO_TAG_LABELS.chat}」分类滚动上限
           </label>
           <p className='text-xs text-gray-500 dark:text-gray-400 mb-3'>
-            默认 500 条，允许范围 {MEMO_MIN_TOTAL_LIMIT} ~ {MEMO_MAX_TOTAL_LIMIT}
-            。调小上限后保存将立即清理超出的旧非置顶记录。
+            默认 500 条（范围 {MEMO_MIN_TOTAL_LIMIT} ~ {MEMO_MAX_TOTAL_LIMIT}
+            ）。仅对本分类生效，调小后保存将立即清理超出的旧非置顶记录，不影响其他分类。
           </p>
           <input
             type='number'
@@ -242,41 +283,76 @@ export default function MemoAdminConfig({
         </div>
       </div>
 
-      {/* 分类标签名称自定义 */}
+      {/* 分类标签名称与非闲聊独立上限 */}
       <div className='p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40 space-y-3'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div>
             <h4 className='text-sm font-medium text-gray-800 dark:text-gray-200'>
-              Write Chat 分类标签名称
+              Write Chat 分类标签名称与独立上限
             </h4>
             <p className='text-xs text-gray-500 dark:text-gray-400 mt-0.5'>
-              支持自定义 5 个分类的显示名称（1~{MEMO_TAG_LABEL_MAX_LENGTH}{' '}
-              字）。保存后，已发布在对应分类下的所有 Write Chat 将自动同步显示新名称。
+              支持自定义 5 个分类显示名称（1~{MEMO_TAG_LABEL_MAX_LENGTH} 字），改名后历史 Write Chat 自动同步。非闲聊 4 个分类可各自设置硬上限（默认 200，范围 0~{MEMO_MAX_NON_CHAT_LIMIT}，0=不限），满额后保留旧记录并限制新发。
             </p>
           </div>
-          <button
-            type='button'
-            onClick={handleResetTagLabels}
-            className='px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer'
-          >
-            恢复默认名称
-          </button>
+          <div className='flex items-center gap-2'>
+            <button
+              type='button'
+              onClick={handleResetTagLabels}
+              className='px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer'
+            >
+              恢复默认名称
+            </button>
+            <button
+              type='button'
+              onClick={handleResetNonChatLimits}
+              className='px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer'
+            >
+              恢复默认上限
+            </button>
+          </div>
         </div>
 
-        <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3'>
+        <div className='grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3'>
           {MEMO_TAG_KEYS.map((tagKey, idx) => (
-            <div key={tagKey}>
-              <label className='block text-xs text-gray-600 dark:text-gray-400 mb-1'>
-                分类 {idx + 1}（默认：{DEFAULT_MEMO_TAG_LABELS[tagKey]}）
-              </label>
-              <input
-                type='text'
-                maxLength={MEMO_TAG_LABEL_MAX_LENGTH}
-                value={tagLabels[tagKey]}
-                onChange={(e) => handleTagLabelChange(tagKey, e.target.value)}
-                placeholder={DEFAULT_MEMO_TAG_LABELS[tagKey]}
-                className='w-full px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-violet-500'
-              />
+            <div
+              key={tagKey}
+              className='p-2.5 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/40 space-y-2'
+            >
+              <div>
+                <label className='block text-xs text-gray-600 dark:text-gray-400 mb-1'>
+                  分类 {idx + 1}（默认：{DEFAULT_MEMO_TAG_LABELS[tagKey]}）
+                </label>
+                <input
+                  type='text'
+                  maxLength={MEMO_TAG_LABEL_MAX_LENGTH}
+                  value={tagLabels[tagKey]}
+                  onChange={(e) => handleTagLabelChange(tagKey, e.target.value)}
+                  placeholder={DEFAULT_MEMO_TAG_LABELS[tagKey]}
+                  className='w-full px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-violet-500'
+                />
+              </div>
+
+              {tagKey === 'chat' ? (
+                <div className='text-[11px] text-gray-500 dark:text-gray-400 pt-0.5'>
+                  策略：滚动淘汰（上方设上限 {form.MaxMemos}）
+                </div>
+              ) : (
+                <div>
+                  <label className='block text-[11px] text-gray-500 dark:text-gray-400 mb-1'>
+                    满额禁发上限（0=不限）
+                  </label>
+                  <input
+                    type='number'
+                    min={0}
+                    max={MEMO_MAX_NON_CHAT_LIMIT}
+                    value={nonChatLimits[tagKey]}
+                    onChange={(e) =>
+                      handleNonChatLimitChange(tagKey, e.target.value)
+                    }
+                    className='w-full px-2.5 py-1 text-xs rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-violet-500'
+                  />
+                </div>
+              )}
             </div>
           ))}
         </div>

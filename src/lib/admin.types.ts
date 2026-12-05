@@ -52,6 +52,13 @@ export interface MemoConfig {
     bug: string;
     favorite: string;
   };
+  /** 非闲聊 4 个分类各自独立硬上限（默认各 200，范围 0~2000，0 表示不限制；满额后不清理旧数据而是限制发送） */
+  NonChatTagLimits?: {
+    recommend: number;
+    request: number;
+    bug: number;
+    favorite: number;
+  };
 }
 
 /** Cloudflare Turnstile 人机验证配置（仅站长可查看与管理） */

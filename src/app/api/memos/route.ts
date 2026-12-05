@@ -15,6 +15,7 @@ import {
   resolveMemoConfig,
   resolveMemoRateLimitForRole,
   resolveMemoTagLabels,
+  resolveNonChatTagLimits,
 } from '@/lib/memo-config';
 import { stripMemoFormatting } from '@/lib/memo-format';
 import { rejectIfLocalStorageMode } from '@/lib/storage-mode';
@@ -89,6 +90,7 @@ export async function GET(request: NextRequest) {
       readOnlyForUsers: memoCfg.ReadOnlyForUsers,
       rateLimit,
       tagLabels: resolveMemoTagLabels(memoCfg.TagLabels),
+      nonChatTagLimits: resolveNonChatTagLimits(memoCfg.NonChatTagLimits),
     });
   } catch (error) {
     console.error('获取 Write Chat 失败:', error);
@@ -167,12 +169,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const targetTag = tag || 'chat';
+    const tagLabels = resolveMemoTagLabels(memoCfg.TagLabels);
+    const nonChatLimits = resolveNonChatTagLimits(memoCfg.NonChatTagLimits);
+    const tagLimit =
+      targetTag === 'chat' ? undefined : nonChatLimits[targetTag];
     const rateLimit = resolveMemoRateLimitForRole(memoCfg, role);
     const memo = await db.addMemo(authUser.username, content, {
       role,
-      tag: tag || 'chat',
+      tag: targetTag,
       reply_to: replyTo,
       maxMemos: memoCfg.MaxMemos,
+      tagLimit,
+      bypassTagLimit: role === 'owner',
+      tagLabel: tagLabels[targetTag],
       rateLimit,
     });
     return NextResponse.json({ success: true, memo });
@@ -185,6 +195,10 @@ export async function POST(request: NextRequest) {
         { error: error?.message || '发布过于频繁，请稍后再试。' },
         { status: 429 }
       );
+    }
+
+    if (error?.message?.includes('已达上限')) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
     }
 
     const isValidation =

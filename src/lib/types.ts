@@ -8,7 +8,9 @@ export interface SkipConfig {
 }
 
 export type MemoTag = 'chat' | 'recommend' | 'request' | 'bug' | 'favorite';
+export type NonChatMemoTag = Exclude<MemoTag, 'chat'>;
 export type MemoTagLabels = Record<MemoTag, string>;
+export type NonChatTagLimits = Record<NonChatMemoTag, number>;
 export type MemoStatus = 'resolved' | 'fulfilled';
 export type MemoReactionKey = 'like' | 'fire' | 'movie';
 
@@ -22,7 +24,14 @@ export interface AddMemoOptions {
   role?: 'owner' | 'admin' | 'user';
   tag?: MemoTag;
   reply_to?: MemoReplyRef | null;
+  /** 闲聊 (chat) 分类的滚动淘汰上限 */
   maxMemos?: number;
+  /** 非闲聊分类的硬上限（0 表示不限制，满额禁发不删旧） */
+  tagLimit?: number;
+  /** 站长豁免非闲聊分类硬上限 */
+  bypassTagLimit?: boolean;
+  /** 报错提示用的分类显示名 */
+  tagLabel?: string;
   rateLimit?: {
     exempt: boolean;
     count: number;

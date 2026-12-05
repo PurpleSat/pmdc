@@ -27,8 +27,23 @@ function createSimulatedRedisClient(initialList: string[]) {
       script: string,
       opts: { keys: string[]; arguments: string[] }
     ) {
-      // 区分限流脚本与 CAS 写回脚本
+      // 区分限流脚本、非闲聊分类原子硬上限脚本与 CAS 写回脚本
       if (script.includes('ZREMRANGEBYSCORE')) {
+        return 1;
+      }
+      if (script.includes('cjson.decode')) {
+        const targetTag = opts.arguments[0];
+        const limit = Number(opts.arguments[1]);
+        const newVal = opts.arguments[2];
+        const count = list.filter((raw) => {
+          try {
+            return JSON.parse(raw).tag === targetTag;
+          } catch {
+            return false;
+          }
+        }).length;
+        if (count >= limit) return 0;
+        list.unshift(newVal);
         return 1;
       }
       const expectedIdx = Number(opts.arguments[0]);
@@ -185,5 +200,93 @@ describe('Memo Redis Lua CAS 并发写回与防串改验证', () => {
 
     const stored = JSON.parse(mockClient.list[0]);
     expect(stored.reactions.like).toEqual(['alice', 'bob']);
+  });
+
+  test('trimMemos 仅淘汰闲聊(chat)分类最旧非置顶记录，绝不清理其他 4 个分类', async () => {
+    // 构造 52 条 chat（其中最旧 1 条置顶） + 5 条 favorite + 3 条 recommend
+    const items: any[] = [];
+    for (let i = 0; i < 52; i++) {
+      items.push({
+        id: 50000 + i,
+        username: 'u',
+        content: `chat-${i}`,
+        created_at: 1760000000000 - i,
+        tag: 'chat',
+        pinned: i === 51, // 最旧一条 chat 置顶
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      items.push({
+        id: 60000 + i,
+        username: 'u',
+        content: `fav-${i}`,
+        created_at: 1760000000000 - 100 - i,
+        tag: 'favorite',
+      });
+    }
+    for (let i = 0; i < 3; i++) {
+      items.push({
+        id: 70000 + i,
+        username: 'u',
+        content: `rec-${i}`,
+        created_at: 1760000000000 - 200 - i,
+        tag: 'recommend',
+      });
+    }
+
+    const { storage, mockClient } = createStorageWithMock(items);
+    const trimmed = await storage.trimMemos(50);
+    expect(trimmed).toBe(2);
+
+    const remaining = mockClient.list.map((raw) => JSON.parse(raw));
+    const remChat = remaining.filter((m) => m.tag === 'chat');
+    const remFav = remaining.filter((m) => m.tag === 'favorite');
+    const remRec = remaining.filter((m) => m.tag === 'recommend');
+    expect(remChat).toHaveLength(50);
+    expect(remChat.some((m) => m.id === 50051 && m.pinned)).toBe(true);
+    // 非闲聊分类一条不删
+    expect(remFav).toHaveLength(5);
+    expect(remRec).toHaveLength(3);
+  });
+
+  test('非闲聊分类满额时限制普通/管理员新发，站长豁免且 0=不限制', async () => {
+    const { storage, mockClient } = createStorageWithMock([
+      { id: 80001, username: 'a', content: 'old fav 1', created_at: 1, tag: 'favorite' },
+      { id: 80002, username: 'a', content: 'old fav 2', created_at: 2, tag: 'favorite' },
+    ]);
+
+    // 普通用户达到上限 2 时被拦截，旧数据完好保留
+    await expect(
+      storage.addMemo('bob', 'new fav', {
+        role: 'user',
+        tag: 'favorite',
+        tagLimit: 2,
+        bypassTagLimit: false,
+        tagLabel: '收藏',
+      })
+    ).rejects.toThrow('「收藏」分类已达上限（2 条）');
+    expect(mockClient.list).toHaveLength(2);
+
+    // 站长豁免可继续发
+    const ownerPost = await storage.addMemo('owner', 'owner fav', {
+      role: 'owner',
+      tag: 'favorite',
+      tagLimit: 2,
+      bypassTagLimit: true,
+      tagLabel: '收藏',
+    });
+    expect(ownerPost.tag).toBe('favorite');
+    expect(mockClient.list).toHaveLength(3);
+
+    // tagLimit=0 表示不限制
+    const unlimitedPost = await storage.addMemo('bob', 'unlimited fav', {
+      role: 'user',
+      tag: 'favorite',
+      tagLimit: 0,
+      bypassTagLimit: false,
+      tagLabel: '收藏',
+    });
+    expect(unlimitedPost.tag).toBe('favorite');
+    expect(mockClient.list).toHaveLength(4);
   });
 });

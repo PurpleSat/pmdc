@@ -887,36 +887,47 @@ export class RedisStorage implements IStorage {
   }
 
   /**
-   * 按上限裁剪Write Chat列表，优先保护置顶（pinned）Write Chat不被新Write Chat挤掉，并对被裁剪的Write Chat广播 deleted 事件。
+   * 仅按上限滚动裁剪「闲聊 (chat)」分类记录，优先保护该分类下的置顶（pinned）记录，
+   * 绝不清理非闲聊分类（长文 / 精选 / 公告 / 收藏）的任何历史数据。
    */
-  async trimMemos(maxMemos: number): Promise<number> {
+  async trimMemos(maxChatMemos: number): Promise<number> {
     const safeLimit = Math.min(
-      Math.max(Math.floor(maxMemos || MEMO_LIMIT), MEMO_MIN_TOTAL_LIMIT),
+      Math.max(Math.floor(maxChatMemos || MEMO_LIMIT), MEMO_MIN_TOTAL_LIMIT),
       MEMO_MAX_TOTAL_LIMIT
     );
     const rawList = await this.client.lRange(this.memosKey(), 0, -1);
-    if (!rawList || rawList.length <= safeLimit) return 0;
+    if (!rawList || rawList.length === 0) return 0;
 
-    // 找出所有置顶Write Chat索引，其余按最新优先保留，直至总条数不超过 safeLimit
-    const parsed = rawList.map((raw) => ({ raw, memo: safeJsonParse<Memo>(raw) }));
-    const keepIndices = new Set<number>();
-
-    parsed.forEach((entry, idx) => {
-      if (entry.memo?.pinned) {
-        keepIndices.add(idx);
+    const chatEntries: Array<{ idx: number; raw: string; memo: Memo | null }> = [];
+    rawList.forEach((raw, idx) => {
+      const memo = safeJsonParse<Memo>(raw);
+      const tag = memo?.tag || 'chat';
+      if (tag === 'chat') {
+        chatEntries.push({ idx, raw, memo });
       }
     });
 
-    for (let idx = 0; idx < parsed.length && keepIndices.size < safeLimit; idx++) {
-      if (!keepIndices.has(idx)) {
-        keepIndices.add(idx);
+    if (chatEntries.length <= safeLimit) return 0;
+
+    // 在 chat 分类内：先保留所有置顶记录，再按最新优先保留非置顶记录，直至达到 safeLimit
+    const keepChatIndices = new Set<number>();
+    for (const entry of chatEntries) {
+      if (entry.memo?.pinned) {
+        keepChatIndices.add(entry.idx);
+      }
+    }
+    for (const entry of chatEntries) {
+      if (keepChatIndices.size >= safeLimit) break;
+      if (!keepChatIndices.has(entry.idx)) {
+        keepChatIndices.add(entry.idx);
       }
     }
 
     const removed: Array<{ raw: string; id?: number }> = [];
-    for (let idx = parsed.length - 1; idx >= 0; idx--) {
-      if (!keepIndices.has(idx)) {
-        removed.push({ raw: parsed[idx].raw, id: parsed[idx].memo?.id });
+    for (let i = chatEntries.length - 1; i >= 0; i--) {
+      const entry = chatEntries[i];
+      if (!keepChatIndices.has(entry.idx)) {
+        removed.push({ raw: entry.raw, id: entry.memo?.id });
       }
     }
 
@@ -978,8 +989,49 @@ export class RedisStorage implements IStorage {
     };
     const jsonStr = JSON.stringify(memoData);
 
-    await this.client.lPush(this.memosKey(), jsonStr);
-    await this.trimMemos(options?.maxMemos ?? MEMO_LIMIT);
+    const targetTag = memoData.tag || 'chat';
+    if (
+      targetTag !== 'chat' &&
+      !options?.bypassTagLimit &&
+      typeof options?.tagLimit === 'number' &&
+      options.tagLimit > 0
+    ) {
+      // Lua 原子校验该非闲聊分类当前条数 < 上限再写入，杜绝并发超发且不删除旧记录
+      const atomicTagPushLua = `
+        local key = KEYS[1]
+        local targetTag = ARGV[1]
+        local limit = tonumber(ARGV[2])
+        local newVal = ARGV[3]
+        local items = redis.call('LRANGE', key, 0, -1)
+        local count = 0
+        for i = 1, #items do
+          local ok, obj = pcall(cjson.decode, items[i])
+          if ok and type(obj) == 'table' and obj.tag == targetTag then
+            count = count + 1
+          end
+        end
+        if count >= limit then
+          return 0
+        end
+        redis.call('LPUSH', key, newVal)
+        return 1
+      `;
+      const pushRes = await this.client.eval(atomicTagPushLua, {
+        keys: [this.memosKey()],
+        arguments: [targetTag, options.tagLimit.toString(), jsonStr],
+      });
+      if (Number(pushRes) !== 1) {
+        const label = options?.tagLabel || targetTag;
+        throw new Error(
+          `「${label}」分类已达上限（${options.tagLimit} 条），暂不支持继续发布，请联系站长清理旧记录或调高上限`
+        );
+      }
+    } else {
+      await this.client.lPush(this.memosKey(), jsonStr);
+      if (targetTag === 'chat') {
+        await this.trimMemos(options?.maxMemos ?? MEMO_LIMIT);
+      }
+    }
     await this.publishMemoEvent({ type: 'added', memo: memoData });
 
     return formatMemoForViewer(memoData, userName, true);

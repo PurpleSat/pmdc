@@ -1,5 +1,5 @@
 import type { AdminConfig, MemoConfig } from '@/lib/admin.types';
-import type { MemoTag, MemoTagLabels } from '@/lib/types';
+import type { MemoTag, MemoTagLabels, NonChatMemoTag, NonChatTagLimits } from '@/lib/types';
 
 export const MEMO_MAX_CONTENT_LENGTH = 35000;
 export const MEMO_MIN_TOTAL_LIMIT = 50;
@@ -9,6 +9,22 @@ export const MEMO_PAGE_SIZE = 20;
 export const MEMO_MIN_PAGE_SIZE = 10;
 export const MEMO_MAX_PAGE_SIZE = 50;
 export const MEMO_TAG_LABEL_MAX_LENGTH = 8;
+export const MEMO_DEFAULT_NON_CHAT_LIMIT = 200;
+export const MEMO_MAX_NON_CHAT_LIMIT = 2000;
+
+export const NON_CHAT_MEMO_TAG_KEYS: readonly NonChatMemoTag[] = [
+  'recommend',
+  'request',
+  'bug',
+  'favorite',
+] as const;
+
+export const DEFAULT_NON_CHAT_TAG_LIMITS: NonChatTagLimits = {
+  recommend: MEMO_DEFAULT_NON_CHAT_LIMIT,
+  request: MEMO_DEFAULT_NON_CHAT_LIMIT,
+  bug: MEMO_DEFAULT_NON_CHAT_LIMIT,
+  favorite: MEMO_DEFAULT_NON_CHAT_LIMIT,
+};
 
 export const MEMO_TAG_KEYS: readonly MemoTag[] = [
   'chat',
@@ -35,6 +51,7 @@ export const DEFAULT_MEMO_CONFIG: MemoConfig = {
   AdminRateLimitCount: 2,
   ReadOnlyForUsers: false,
   TagLabels: { ...DEFAULT_MEMO_TAG_LABELS },
+  NonChatTagLimits: { ...DEFAULT_NON_CHAT_TAG_LIMITS },
 };
 
 export interface EffectiveMemoRateLimit {
@@ -68,6 +85,24 @@ export function resolveMemoTagLabels(
   return result;
 }
 
+/** 解析非闲聊 4 个分类各自独立上限（0 表示不限制，安全范围 0~2000） */
+export function resolveNonChatTagLimits(
+  raw?: Partial<Record<NonChatMemoTag, unknown>> | null
+): NonChatTagLimits {
+  const result: NonChatTagLimits = { ...DEFAULT_NON_CHAT_TAG_LIMITS };
+  if (!raw || typeof raw !== 'object') return result;
+
+  for (const key of NON_CHAT_MEMO_TAG_KEYS) {
+    result[key] = clampInt(
+      raw[key],
+      MEMO_DEFAULT_NON_CHAT_LIMIT,
+      0,
+      MEMO_MAX_NON_CHAT_LIMIT
+    );
+  }
+  return result;
+}
+
 /** 解析完整的 Write Chat（Memo）管理配置（缺省字段安全回退至默认值） */
 export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
   const raw = config?.MemoConfig;
@@ -75,6 +110,7 @@ export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
     return {
       ...DEFAULT_MEMO_CONFIG,
       TagLabels: { ...DEFAULT_MEMO_TAG_LABELS },
+      NonChatTagLimits: { ...DEFAULT_NON_CHAT_TAG_LIMITS },
     };
   }
   return {
@@ -116,6 +152,7 @@ export function resolveMemoConfig(config?: AdminConfig | null): MemoConfig {
     ),
     ReadOnlyForUsers: Boolean(raw.ReadOnlyForUsers),
     TagLabels: resolveMemoTagLabels(raw.TagLabels),
+    NonChatTagLimits: resolveNonChatTagLimits(raw.NonChatTagLimits),
   };
 }
 

@@ -14,6 +14,7 @@ import { readLimitedJson } from '@/lib/cookies';
 import { checkCsrf } from '@/lib/csrf-guard';
 import { db, getStorage } from '@/lib/db';
 import {
+  MEMO_MAX_NON_CHAT_LIMIT,
   MEMO_MAX_PAGE_SIZE,
   MEMO_MAX_TOTAL_LIMIT,
   MEMO_MIN_PAGE_SIZE,
@@ -21,6 +22,7 @@ import {
   MEMO_PAGE_SIZE,
   MEMO_TAG_LABEL_MAX_LENGTH,
   resolveMemoTagLabels,
+  resolveNonChatTagLimits,
 } from '@/lib/memo-config';
 import { IStorage } from '@/lib/types';
 
@@ -86,6 +88,30 @@ const memoConfigSchema = z.object({
         .max(MEMO_TAG_LABEL_MAX_LENGTH, `分类标签名称最多 ${MEMO_TAG_LABEL_MAX_LENGTH} 个字符`),
     })
     .optional(),
+  NonChatTagLimits: z
+    .object({
+      recommend: z
+        .number()
+        .int('分类上限必须是整数')
+        .min(0, '分类上限不能为负')
+        .max(MEMO_MAX_NON_CHAT_LIMIT, `非闲聊分类上限不能超过 ${MEMO_MAX_NON_CHAT_LIMIT}`),
+      request: z
+        .number()
+        .int('分类上限必须是整数')
+        .min(0, '分类上限不能为负')
+        .max(MEMO_MAX_NON_CHAT_LIMIT, `非闲聊分类上限不能超过 ${MEMO_MAX_NON_CHAT_LIMIT}`),
+      bug: z
+        .number()
+        .int('分类上限必须是整数')
+        .min(0, '分类上限不能为负')
+        .max(MEMO_MAX_NON_CHAT_LIMIT, `非闲聊分类上限不能超过 ${MEMO_MAX_NON_CHAT_LIMIT}`),
+      favorite: z
+        .number()
+        .int('分类上限必须是整数')
+        .min(0, '分类上限不能为负')
+        .max(MEMO_MAX_NON_CHAT_LIMIT, `非闲聊分类上限不能超过 ${MEMO_MAX_NON_CHAT_LIMIT}`),
+    })
+    .optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -131,6 +157,7 @@ export async function POST(request: NextRequest) {
       ...parsed.data,
       PageSize: parsed.data.PageSize ?? MEMO_PAGE_SIZE,
       TagLabels: resolveMemoTagLabels(parsed.data.TagLabels),
+      NonChatTagLimits: resolveNonChatTagLimits(parsed.data.NonChatTagLimits),
     };
 
     return await withConfigConflictRetry(async () => {
